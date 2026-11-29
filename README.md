@@ -1,11 +1,11 @@
 # API Integration Guide — TRON Network Fee Reduction Service
 
-> **Version:** 1.6.2 
+> **Version:** 1.6.3 
 > **Base URL:** `https://enterprise-api.watchlist.win`  
 > **Last Updated:** November 2026
 
-> 🆕 **What's new in 1.6.2:** ⚠️ `data.data.timestamp` (Single/Double/Custom) and `data.reclaimedAt` (Reclaim) are now in **UTC** (`Z` suffix) instead of UTC+7 — every time returned by the API is now UTC.  
-> **1.6.1:** New endpoint [`GET /api/v1/resources/balance`](#45-balance--history): commands left and your recent request history, with cursor pagination.  
+> 🆕 **What's new in 1.6.3:** Documented Cloudflare network errors **`520`–`530`** (HTML page, not JSON): on `520`/`524` the request **may** have been processed — check the wallet's Energy before retrying. See [Non-JSON responses](./API_Status_Codes.md#non-json-responses-520--530).  
+> **1.6.2:** ⚠️ `data.data.timestamp` (Single/Double/Custom) and `data.reclaimedAt` (Reclaim) are now in **UTC** (`Z` suffix) instead of UTC+7 — every time returned by the API is now UTC.  
 > 📋 Full version history: [CHANGELOG.md](./CHANGELOG.md)
 
 ---
@@ -135,6 +135,7 @@ All responses return JSON in a unified structure:
 | `500` | Internal server error |
 | `502` / `503` | Service temporarily unavailable (`SERVICE_UNAVAILABLE`) — retry after `Retry-After` seconds |
 | `504` | Gateway timeout (`GATEWAY_TIMEOUT`) — the request **may or may not** have been processed |
+| `520` – `530` | Network error from Cloudflare (HTML page, **not JSON**). `520` and `524` — the request **may** have been processed; `521`, `522`, `523`, `525`, `526`, `530` — it did not reach the API, retry after 5s. See [Non-JSON responses](./API_Status_Codes.md#non-json-responses-520--530) |
 
 ---
 
@@ -597,6 +598,7 @@ When the loop ends you have your most recent `maxItems` requests. If you need ol
 | `INTERNAL_ERROR` | 500 | System error | Retry after 10s |
 | `SERVICE_UNAVAILABLE` | 502 / 503 | The service is temporarily unavailable (maintenance or failover); usually the request did not reach the API | Retry after `Retry-After` seconds (5s); for Single/Double, check the wallet's Energy first |
 | `GATEWAY_TIMEOUT` | 504 | The service did not answer in time; the request **may or may not** have been processed | Check the wallet's Energy on Tronscan before retrying — a repeated Single/Double request is charged again |
+| *(none — HTML page)* | 520 – 530 | Cloudflare could not get a valid answer from the API (e.g. `520` connection closed, `524` timeout). No JSON body | `520`/`524`: handle as `GATEWAY_TIMEOUT`. Others: retry after 5s. Send the `cf-ray` header to support |
 
 > 📖 Full details for each error code: [API_Status_Codes.md](./API_Status_Codes.md)
 
@@ -644,9 +646,10 @@ Call API
   ├─ 500 INTERNAL_ERROR → Retry after 10s (max 3 attempts)
   ├─ 502/503 SERVICE_UNAVAILABLE → Retry after Retry-After seconds (max 3 attempts); Single/Double: check the wallet's Energy first
   ├─ 504 GATEWAY_TIMEOUT → Check the wallet's Energy first, retry only if it was not delegated
-  ├─ Non-JSON response (e.g. an HTML error page)
-  │     ├─ returned immediately → Treat as service unavailable, retry after 5s
-  │     └─ returned after a long wait (e.g. 524) → Treat as GATEWAY_TIMEOUT, check the wallet's Energy first
+  ├─ 520–530 / Non-JSON response (Cloudflare HTML error page) — use the HTTP status, do not parse JSON
+  │     ├─ 520, 524 → May have been processed: treat as GATEWAY_TIMEOUT, check the wallet's Energy first
+  │     ├─ 521, 522, 523, 525, 526, 530 → Did not reach the API: retry after 5s (max 3 attempts)
+  │     └─ other → returned immediately: retry after 5s · after a long wait: treat as GATEWAY_TIMEOUT
   └─ 401/400/422 (other) → Do not retry, review your config
 ```
 
@@ -669,6 +672,13 @@ async function delegateSingle(walletAddress: string): Promise<string> {
     },
     body: JSON.stringify({ walletAddress }),
   });
+
+  // Cloudflare errors (520–530) are HTML pages, not JSON — check before parsing.
+  // On 520/524 the request may have been processed: check the wallet's Energy before retrying.
+  if (!response.headers.get('content-type')?.includes('application/json')) {
+    const rayId = response.headers.get('cf-ray');
+    throw new Error(`[HTTP_${response.status}] Non-JSON response (cf-ray: ${rayId})`);
+  }
 
   const result = await response.json();
 

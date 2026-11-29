@@ -32,6 +32,7 @@
 | `500` | Internal Server Error | Internal system error, or the TRON delegate backend failed |
 | `502` / `503` | Service Unavailable | The service is temporarily unavailable (maintenance or failover) |
 | `504` | Gateway Timeout | The service did not answer in time; the request may or may not have been processed |
+| `520` – `530` | Network errors (non-JSON) | Returned by the network edge (Cloudflare) in front of the API as an HTML page — see [Non-JSON responses](#non-json-responses-520--530) |
 
 ---
 
@@ -396,10 +397,26 @@ These errors come from the gateway in front of the API, not from the API itself.
 
 ---
 
-#### Non-JSON responses
-In rare cases you may receive an HTML error page instead of JSON (e.g. HTTP `530` or `524`).
-- If the error came back **immediately**, the request did not reach the API: treat it as `SERVICE_UNAVAILABLE` and retry after 5 seconds.
-- If the error came back **after a long wait** (e.g. `524`), the request may have been processed: treat it as `GATEWAY_TIMEOUT` — check the wallet's Energy before retrying.
+#### Non-JSON responses (520 – 530)
+
+All API traffic passes through Cloudflare. When Cloudflare cannot get a valid answer from the API, it returns **its own HTML error page** with an HTTP status in the `520`–`530` range, not the JSON structure above. These responses have no `errorCode`, `traceId` or `data` — **use the HTTP status code** to decide what to do, and do not parse the body as JSON.
+
+| HTTP Code | Cloudflare meaning | Was the request processed? | What to do |
+|-----------|--------------------|----------------------------|------------|
+| `520` | Unknown error — the API closed the connection or returned an empty/invalid response | ⚠️ **Maybe** | Handle as `GATEWAY_TIMEOUT`: check the wallet's Energy on Tronscan before retrying |
+| `521` | Web server is down | No | Retry after 5 seconds (max 3 attempts) |
+| `522` | Connection timed out | No | Retry after 5 seconds (max 3 attempts) |
+| `523` | Origin is unreachable | No | Retry after 5 seconds (max 3 attempts) |
+| `524` | A timeout occurred — the API accepted the request but did not answer in time | ⚠️ **Maybe** | Handle as `GATEWAY_TIMEOUT`: check the wallet's Energy on Tronscan before retrying |
+| `525` / `526` | SSL handshake failed / invalid SSL certificate | No | Retry after 5 seconds; contact support if it persists |
+| `530` | Origin error (usually shown with a Cloudflare `1xxx` error) | No | Retry after 5 seconds (max 3 attempts) |
+| Any other non-JSON response | — | Unknown | Came back **immediately** → retry after 5s · Came back **after a long wait** → handle as `GATEWAY_TIMEOUT` |
+
+**Notes:**
+- **When in doubt, assume the request may have been processed.** A repeated Single/Double request is charged again; a repeated Custom request for a wallet that already received Custom Energy returns 409 `WALLET_HAS_ACTIVE_CUSTOM` (no command deducted).
+- Check the `Content-Type` response header before parsing: JSON errors from the API use `application/json`, Cloudflare error pages use `text/html`.
+- When contacting support, send the **`cf-ray` response header** (also shown as *Ray ID* at the bottom of the HTML page), the time of the request (UTC) and the wallet address.
+- If these errors persist for more than 5 minutes, contact support.
 
 ---
 
@@ -443,7 +460,10 @@ Call API
                │                        (Single/Double: check the wallet's Energy first)
                └─ GATEWAY_TIMEOUT     → Check the wallet's Energy before retrying
   │
-  └─ Non-JSON ──→ Immediate: retry after 5s · After a long wait (e.g. 524): handle as GATEWAY_TIMEOUT
+  └─ 520–530 / Non-JSON (Cloudflare HTML page) ──→ Use the HTTP status, do not parse JSON
+               ├─ 520, 524       → May have been processed: handle as GATEWAY_TIMEOUT
+               ├─ 521/522/523/525/526/530 → Not processed: retry after 5s, max 3 attempts
+               └─ Other          → Immediate: retry after 5s · After a long wait: handle as GATEWAY_TIMEOUT
 ```
 
 ---

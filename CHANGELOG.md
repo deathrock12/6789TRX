@@ -6,6 +6,10 @@ All notable changes to the 6789TRX API and its documentation. The full API refer
 
 ---
 
+## 1.6.3 — November 2026
+
+- Documented the **Cloudflare network errors `520`–`530`**. They are returned as an **HTML page, not JSON** (no `errorCode`/`traceId`), so use the HTTP status code and check `Content-Type` before parsing. On `520` and `524` the request **may** have been processed — check the wallet's Energy before retrying; on `521`, `522`, `523`, `525`, `526`, `530` it did not reach the API — retry after 5 seconds. Send the `cf-ray` header to support. See [API_Status_Codes.md](./API_Status_Codes.md#non-json-responses-520--530). The [Node.js sample](./README.md#81-nodejs--typescript) now checks for non-JSON responses.
+
 ## 1.6.2 — November 2026
 
 - ⚠️ `data.data.timestamp` in [Single](./README.md#41-single-delegate)/[Double](./README.md#42-double-delegate)/[Custom](./README.md#43-custom-energy) responses and `data.reclaimedAt` in [Reclaim](./README.md#44-reclaim-on-demand) responses are now in **UTC** with a `Z` suffix (e.g. `2026-11-13T03:57:39.4835705Z`) instead of UTC+7 without an offset. If you parse or display these times as UTC+7, update your code. All times returned by the API are now UTC.
