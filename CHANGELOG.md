@@ -6,6 +6,10 @@ All notable changes to the 6789TRX API and its documentation. The full API refer
 
 ---
 
+## 1.6.4 — November 2026
+
+- The billing unit is now called a **transfer** instead of a **command** throughout the documentation (1 transfer = 1 Single request = 65,000 Energy). Only the wording changed: the JSON field names (`commandsCharged`, `remainingCommands`, `purchasedCommands`, `usedCommands`, `items[].commands`), the error code `INSUFFICIENT_COMMANDS` and the API behaviour stay the same — no change is needed in your integration.
+
 ## 1.6.3 — November 2026
 
 - Documented the **Cloudflare network errors `520`–`530`**. They are returned as an **HTML page, not JSON** (no `errorCode`/`traceId`), so use the HTTP status code and check `Content-Type` before parsing. On `520` and `524` the request **may** have been processed — check the wallet's Energy before retrying; on `521`, `522`, `523`, `525`, `526`, `530` it did not reach the API — retry after 5 seconds. Send the `cf-ray` header to support. See [API_Status_Codes.md](./API_Status_Codes.md#non-json-responses-520--530). The [Node.js sample](./README.md#81-nodejs--typescript) now checks for non-JSON responses.
@@ -21,7 +25,7 @@ All notable changes to the 6789TRX API and its documentation. The full API refer
 
 ## 1.6.1 — November 2026
 
-- New endpoint [`GET /api/v1/resources/balance`](./README.md#45-balance--history): commands left in your current contract, total commands purchased and used by your API Key, and the history of your most recent successful requests (newest first, up to 1,000) with **cursor pagination** (`?cursor=` + `nextCursor`). Times in this endpoint are UTC. No command is deducted. New error `400` `INVALID_CURSOR`.
+- New endpoint [`GET /api/v1/resources/balance`](./README.md#45-balance--history): transfers left in your current contract, total transfers purchased and used by your API Key, and the history of your most recent successful requests (newest first, up to 1,000) with **cursor pagination** (`?cursor=` + `nextCursor`). Times in this endpoint are UTC. No transfer is deducted. New error `400` `INVALID_CURSOR`.
 
 ## 1.6 — November 2026
 
@@ -29,17 +33,17 @@ All notable changes to the 6789TRX API and its documentation. The full API refer
 
 ## 1.5 — November 2026
 
-- ⚠️ **Custom Energy is billed in fractional commands**, rounded up to 0.01: 200,000 Energy now costs **3.08** commands instead of 4. See [4.3 Custom Energy](./README.md#43-custom-energy).
+- ⚠️ **Custom Energy is billed in fractional transfers**, rounded up to 0.01: 200,000 Energy now costs **3.08** transfers instead of 4. See [4.3 Custom Energy](./README.md#43-custom-energy).
 - ⚠️ `commandsCharged` and `remainingCommands` can be **decimal numbers** (up to 2 decimals, e.g. `3.08`, `33.92`). If your code parses them as integers, switch to a decimal/float type — see the [Go sample](./README.md#84-go).
-- ⚠️ **One active Custom delegation per wallet.** While a wallet still holds Custom Energy that has not been reclaimed, every new Single/Double/Custom request for that wallet is rejected with **409 `WALLET_HAS_ACTIVE_CUSTOM`** (no command deducted). Call [`/reclaim`](./README.md#44-reclaim-on-demand) or wait until it is reclaimed, then retry.
+- ⚠️ **One active Custom delegation per wallet.** While a wallet still holds Custom Energy that has not been reclaimed, every new Single/Double/Custom request for that wallet is rejected with **409 `WALLET_HAS_ACTIVE_CUSTOM`** (no transfer deducted). Call [`/reclaim`](./README.md#44-reclaim-on-demand) or wait until it is reclaimed, then retry.
 - Delegated Energy is reclaimed **3 minutes** after delegation at the latest (previously 5). A Custom delegation is reclaimed as soon as **90%** of its Energy has been used.
 - Double delegates **~135,000 Energy**, for one transaction.
 - New field `data.txHashes`: hashes of the delegate transactions on TRON (look them up on Tronscan). [Reclaim](./README.md#44-reclaim-on-demand) also returns it, with the reclaim transaction hashes. `data.data.externalRequestId` is now the delegate transaction hash too.
-- When all commands are used (less than 1 command left), the contract ends automatically and further calls return **401 `INVALID_API_KEY`** instead of 422.
+- When all transfers are used (less than 1 transfer left), the contract ends automatically and further calls return **401 `INVALID_API_KEY`** instead of 422.
 
 ## 1.4.1 — November 2026
 
-- Clarified Custom Energy billing: you receive exactly the `energyAmount` requested, and commands are rounded up.
+- Clarified Custom Energy billing: you receive exactly the `energyAmount` requested, and transfers are rounded up.
 
 ## 1.4 — November 2026
 

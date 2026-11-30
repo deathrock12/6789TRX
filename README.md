@@ -1,10 +1,11 @@
 # API Integration Guide — TRON Network Fee Reduction Service
 
-> **Version:** 1.6.3 
+> **Version:** 1.6.4 
 > **Base URL:** `https://enterprise-api.watchlist.win`  
 > **Last Updated:** November 2026
 
-> 🆕 **What's new in 1.6.3:** Documented Cloudflare network errors **`520`–`530`** and **`403`** (HTML page, not JSON): on `520`/`524` the request **may** have been processed — check the wallet's Energy before retrying. Set your HTTP client timeout to **at least 120 seconds**; on a client timeout the request may also have been processed. See [Non-JSON responses](./API_Status_Codes.md#non-json-responses-520--530).  
+> 🆕 **What's new in 1.6.4:** The billing unit is now called a **transfer** instead of a **command** (1 transfer = 1 Single request = 65,000 Energy). Only the wording changed — JSON field names such as `commandsCharged`/`remainingCommands` and `INSUFFICIENT_COMMANDS` stay the same, no change is needed in your integration.  
+> **1.6.3:** Documented Cloudflare network errors **`520`–`530`** and **`403`** (HTML page, not JSON) — on `520`/`524` the request **may** have been processed; set your HTTP client timeout to **at least 120 seconds**. See [Non-JSON responses](./API_Status_Codes.md#non-json-responses-520--530).  
 > **1.6.2:** ⚠️ `data.data.timestamp` (Single/Double/Custom) and `data.reclaimedAt` (Reclaim) are now in **UTC** (`Z` suffix) instead of UTC+7 — every time returned by the API is now UTC.  
 > 📋 Full version history: [CHANGELOG.md](./CHANGELOG.md)
 
@@ -51,7 +52,7 @@ Once used, or at the latest after 3 minutes → Energy is automatically reclaime
 
 ### 1.2 Order Types
 
-| Type | Endpoint | Energy Delegated | Commands charged | Use when |
+| Type | Endpoint | Energy Delegated | Transfers charged | Use when |
 |------|----------|------------------|------------------|----------|
 | **Single** | `POST /api/v1/resources/single` | Base level **~65,000 Energy** | 1 | Transferring USDT/TRC-20 tokens to a **personal wallet with an existing balance > 0** |
 | **Double** | `POST /api/v1/resources/double` | Double amount **~135,000 Energy** | 2 | Transferring USDT/TRC-20 tokens to an **exchange wallet** or any **wallet with a balance of 0** (first-time activation requires more Energy) |
@@ -133,7 +134,7 @@ All responses return JSON in a unified structure:
 | `405` | Wrong HTTP method for the URL (empty body) |
 | `415` | `Content-Type` missing or not `application/json` ([ProblemDetails](./API_Status_Codes.md#-400--bad-request) format) |
 | `409` | Delegate: the wallet still holds Custom Energy that has not been reclaimed (`WALLET_HAS_ACTIVE_CUSTOM`). Reclaim: the wallet cannot be reclaimed right now (shared with another contract, or a reclaim is already in progress) |
-| `422` | Valid request but cannot be processed (not enough commands left for this request, contract expired...) |
+| `422` | Valid request but cannot be processed (not enough transfers left for this request, contract expired...) |
 | `429` | Too many requests from your IP (> 15 requests/second) or IP blocked |
 | `500` | Internal server error |
 | `502` / `503` | Service temporarily unavailable (`SERVICE_UNAVAILABLE`) — retry after `Retry-After` seconds |
@@ -150,7 +151,7 @@ All responses return JSON in a unified structure:
 POST /api/v1/resources/single
 ```
 
-**Description:** Delegates Energy for 1 standard TRC-20 transaction. Consumes **1 command** from the quota — requires at least **1** command remaining.
+**Description:** Delegates Energy for 1 standard TRC-20 transaction. Consumes **1 transfer** from the quota — requires at least **1** transfer remaining.
 
 **Request Headers:**
 ```http
@@ -209,14 +210,16 @@ Content-Type: application/json
 | `data.data.timestamp` | Time the Energy was delegated (UTC, `Z` suffix) |
 | `data.processingTimeMs` | Processing time (ms) |
 | `data.resourceType` | `1` = Single, `2` = Double, `4` = Custom |
-| `data.commandsCharged` | Commands deducted by **this** request (Single = 1, Double = 2, Custom = see [4.3](#43-custom-energy)). Number, up to 2 decimals |
-| `data.remainingCommands` | Commands remaining in your contract **after** this request. Number, up to 2 decimals (e.g. `39`, `33.92`) |
+| `data.commandsCharged` | Transfers deducted by **this** request (Single = 1, Double = 2, Custom = see [4.3](#43-custom-energy)). Number, up to 2 decimals |
+| `data.remainingCommands` | Transfers remaining in your contract **after** this request. Number, up to 2 decimals (e.g. `39`, `33.92`) |
 | `data.txHashes` | Hashes of the Energy delegate transactions on TRON — look them up on [Tronscan](https://tronscan.org). Usually **1** hash; a large request may be split into **several** delegate transactions, one hash each. Empty `[]` if the hashes could not be retrieved (the Energy may still have been delegated — check the wallet's resources) |
-| `data.unitPrice.amount` | Unit price per command as stated in your contract (rounded to 2 decimals) |
+| `data.unitPrice.amount` | Unit price per transfer as stated in your contract (rounded to 2 decimals) |
 | `data.unitPrice.currency` | Currency of the unit price, as stated in your contract (`TRX` or `USDT`) |
 
-> 💡 `unitPrice` is the price **per command**. A request costs `commandsCharged × unitPrice.amount` — e.g. a Double request consumes 2 commands, so it costs `2 × unitPrice.amount`.  
+> 💡 `unitPrice` is the price **per transfer**. A request costs `commandsCharged × unitPrice.amount` — e.g. a Double request consumes 2 transfers, so it costs `2 × unitPrice.amount`.  
 > The price is returned in your contract's own currency — it is **not** converted.
+
+> ℹ️ **Transfer** = the billing unit of your contract (1 transfer = 1 Single request = 65,000 Energy). Earlier versions of this document called it a *command*; the JSON field names (`commandsCharged`, `remainingCommands`, `purchasedCommands`, `usedCommands`, `items[].commands`) and the error code `INSUFFICIENT_COMMANDS` are unchanged.
 
 > ⚠️ `commandsCharged` and `remainingCommands` are **decimal numbers** — whole for Single/Double (`1`, `2`), fractional once you use Custom (`3.08`, `33.92`). Parse them as decimal/float, **not** integer.
 
@@ -228,7 +231,7 @@ Content-Type: application/json
 POST /api/v1/resources/double
 ```
 
-**Description:** Delegates double the Energy for **one** transaction that needs more Energy than a standard transfer — e.g. sending USDT to an exchange wallet or to a wallet with a zero balance. Consumes **2 commands** from the quota — requires at least **2** commands remaining.
+**Description:** Delegates double the Energy for **one** transaction that needs more Energy than a standard transfer — e.g. sending USDT to an exchange wallet or to a wallet with a zero balance. Consumes **2 transfers** from the quota — requires at least **2** transfers remaining.
 
 > ⚠️ Double is **not** meant for 2 separate transactions: once the Energy left on the wallet drops below the Double level (after your first transaction), we reclaim the rest automatically, so a second transaction would burn TRX. For 2 transactions, call Single twice — one call per transaction.
 
@@ -290,9 +293,9 @@ POST /api/v1/resources/custom-energy
 
 **Description:** Delegates **exactly the amount of Energy you specify** — for one transaction that needs more (or a specific amount of) Energy than Single/Double, such as a heavy smart contract interaction.
 
-**Commands charged:** `ceil(energyAmount × 100 / 65,000) / 100` — i.e. `energyAmount / 65,000` rounded **up** to 2 decimals. You pay only for the Energy you request, and you receive **exactly** that `energyAmount`.
+**Transfers charged:** `ceil(energyAmount × 100 / 65,000) / 100` — i.e. `energyAmount / 65,000` rounded **up** to 2 decimals. You pay only for the Energy you request, and you receive **exactly** that `energyAmount`.
 
-| `energyAmount` requested | Energy delegated | Commands charged |
+| `energyAmount` requested | Energy delegated | Transfers charged |
 |---|---|---|
 | 65,000 (min) | 65,000 | 1 |
 | 100,000 | 100,000 | 1.54 |
@@ -301,13 +304,13 @@ POST /api/v1/resources/custom-energy
 | 1,000,000 | 1,000,000 | 15.39 |
 | 1,690,000 (max) | 1,690,000 | 26 |
 
-**Remaining commands:** a Custom request is accepted as long as `remainingCommands` covers its charge — e.g. with 1.50 commands left you can still request up to 97,500 Energy (1.50), while Double is rejected with 422 `INSUFFICIENT_COMMANDS`.
+**Remaining transfers:** a Custom request is accepted as long as `remainingCommands` covers its charge — e.g. with 1.50 transfers left you can still request up to 97,500 Energy (1.50), while Double is rejected with 422 `INSUFFICIENT_COMMANDS`.
 
 **Reclaim:** a Custom delegation is reclaimed as soon as **90%** of its Energy has been used, or at the latest **3 minutes** after delegation.
 
-**One active Custom per wallet:** Custom Energy does not stack. While a wallet still holds Custom Energy that has not been reclaimed, **any** new request for that wallet — Single, Double or Custom, from any API key — is rejected with 409 `WALLET_HAS_ACTIVE_CUSTOM` and **no command is deducted**. To send more Energy to the same wallet, either use up the current Energy (it is then reclaimed automatically), call [`POST /api/v1/resources/reclaim`](#44-reclaim-on-demand) for the wallet (unused Energy is not refunded), or wait up to 3 minutes. Requesting the full amount you need in **one** Custom call (up to 1,690,000) is the cheapest option. Single/Double before a Custom request are not affected.
+**One active Custom per wallet:** Custom Energy does not stack. While a wallet still holds Custom Energy that has not been reclaimed, **any** new request for that wallet — Single, Double or Custom, from any API key — is rejected with 409 `WALLET_HAS_ACTIVE_CUSTOM` and **no transfer is deducted**. To send more Energy to the same wallet, either use up the current Energy (it is then reclaimed automatically), call [`POST /api/v1/resources/reclaim`](#44-reclaim-on-demand) for the wallet (unused Energy is not refunded), or wait up to 3 minutes. Requesting the full amount you need in **one** Custom call (up to 1,690,000) is the cheapest option. Single/Double before a Custom request are not affected.
 
-**Limits:** `energyAmount` must be between **65,000** and **1,690,000** (65,000 × 26) Energy per request. Requests outside this range are rejected with 400 `INVALID_ENERGY_AMOUNT` and **no command is deducted**.
+**Limits:** `energyAmount` must be between **65,000** and **1,690,000** (65,000 × 26) Energy per request. Requests outside this range are rejected with 400 `INVALID_ENERGY_AMOUNT` and **no transfer is deducted**.
 
 **Bandwidth:** if your contract includes Bandwidth coverage, a Custom request receives the same Bandwidth as a Single request — enough for **1 USDT (TRC-20) transfer** (~350 Bandwidth). Use the delegated Energy in one transaction. Additional transactions on the same wallet, or a single transaction larger than a standard USDT transfer (batch/multi-send, contract deployment, multi-signature...), will burn TRX for Bandwidth at your own cost.
 
@@ -370,7 +373,7 @@ The response fields are the same as [Single Delegate](#41-single-delegate), plus
 | Field | Description |
 |-------|-------------|
 | `data.energyAmount` | Energy delegated by this request (only present for Custom) |
-| `data.commandsCharged` | Commands deducted — in the example above `ceil(200 000 × 100 / 65 000) / 100 = 3.08`, costing `3.08 × unitPrice.amount` |
+| `data.commandsCharged` | Transfers deducted — in the example above `ceil(200 000 × 100 / 65 000) / 100 = 3.08`, costing `3.08 × unitPrice.amount` |
 | `data.txHashes` | In the example above the 200,000 Energy was delivered in **2** delegate transactions. The total delegated is always `energyAmount`, however many transactions it takes |
 
 ### 4.4 Reclaim (on demand)
@@ -387,8 +390,8 @@ POST /api/v1/resources/reclaim
 3. Only then do we respond `200` — when you receive it, it is safe to delegate from another provider.
 
 **Billing:**
-- This endpoint **does not deduct any command**.
-- Commands already charged for the reclaimed delegations are **not refunded**, and any unused Energy is lost. Call it only after your transaction has been **confirmed on-chain** — if the transaction is still pending, it may burn TRX for Energy/Bandwidth.
+- This endpoint **does not deduct any transfer**.
+- Transfers already charged for the reclaimed delegations are **not refunded**, and any unused Energy is lost. Call it only after your transaction has been **confirmed on-chain** — if the transaction is still pending, it may burn TRX for Energy/Bandwidth.
 
 **Request:**
 ```http
@@ -454,7 +457,7 @@ Content-Type: application/json
 GET /api/v1/resources/balance
 ```
 
-**Description:** Returns how many commands your API Key has left, together with the history of your **most recent** successful requests (newest first, up to `data.history.maxItems`, currently 1,000). The history is paginated with a **cursor**. This endpoint is read-only: it **does not deduct any command**.
+**Description:** Returns how many transfers your API Key has left, together with the history of your **most recent** successful requests (newest first, up to `data.history.maxItems`, currently 1,000). The history is paginated with a **cursor**. This endpoint is read-only: it **does not deduct any transfer**.
 
 **Request — first page:**
 ```http
@@ -520,15 +523,15 @@ Authorization: Bearer pas_sk_your_key_here
 |-------|-------------|
 | `data.contract.status` | `active`, or `expired` once your contract's end date has passed |
 | `data.contract.effectiveDate` | Start date of your current contract (UTC) |
-| `data.contract.purchasedCommands` | Total commands purchased with this API Key, **all contracts** (current and previous) |
-| `data.contract.usedCommands` | Total commands used by successful requests with this API Key, **all contracts**. Can be fractional (e.g. `15.39`) |
-| `data.contract.remainingCommands` | Commands left in your **current** contract — the same quota used to accept or reject your requests (see [6](#6-rate-limit--quota)). Commands left over from a previous contract are not carried over, so this can be less than `purchasedCommands − usedCommands` |
+| `data.contract.purchasedCommands` | Total transfers purchased with this API Key, **all contracts** (current and previous) |
+| `data.contract.usedCommands` | Total transfers used by successful requests with this API Key, **all contracts**. Can be fractional (e.g. `15.39`) |
+| `data.contract.remainingCommands` | Transfers left in your **current** contract — the same quota used to accept or reject your requests (see [6](#6-rate-limit--quota)). Transfers left over from a previous contract are not carried over, so this can be less than `purchasedCommands − usedCommands` |
 | `data.history.items` | Successful Single/Double/Custom requests of this API Key (all contracts), **newest first**, limited to the most recent `maxItems`. Failed requests are not listed (they are not charged) |
 | `items[].time` | Time of the request (UTC) |
 | `items[].walletAddress` | Wallet that received the Energy |
 | `items[].type` | `single`, `double` or `custom` |
 | `items[].energyAmount` | Energy requested — Custom only, `null` for Single/Double |
-| `items[].commands` | Commands charged for the request (Custom can be fractional, e.g. `3.08`) |
+| `items[].commands` | Transfers charged for the request (Custom can be fractional, e.g. `3.08`) |
 | `items[].txHash` | Hash of the delegate transaction on TRON (look it up on [Tronscan](https://tronscan.org)); `null` if not available |
 | `data.history.limit` | Maximum number of items per page (set by us; may change) |
 | `data.history.maxItems` | Maximum number of requests available in the history (set by us; may change). Older requests are not returned, but they are still counted in `usedCommands` |
@@ -583,13 +586,13 @@ When the loop ends you have your most recent `maxItems` requests. If you need ol
 | errorCode | HTTP | Cause | Resolution |
 |-----------|------|-------|------------|
 | `MISSING_AUTH` | 401 | No Authorization header | Add the header |
-| `INVALID_API_KEY` | 401 | Wrong or disabled API Key — also returned once your contract has **ended** (all commands used) | Contact support to top up / renew |
+| `INVALID_API_KEY` | 401 | Wrong or disabled API Key — also returned once your contract has **ended** (all transfers used) | Contact support to top up / renew |
 | `WALLET_REQUIRED` | 400 | `walletAddress` is empty | Check the request |
 | `INVALID_CURSOR` | 400 | Balance: `cursor` is not a value returned by `/balance` | Omit it to start from the first page |
 | `INVALID_ENERGY_AMOUNT` | 400 | Custom: `energyAmount` missing or outside 65,000 – 1,690,000 | Send an amount within the limits |
 | `CONTRACT_NOT_FOUND` | 422 | Key has no associated contract | Contact admin |
 | `CONTRACT_EXPIRED` | 422 | Contract has expired | Contact to renew |
-| `INSUFFICIENT_COMMANDS` | 422 | Not enough commands left for this request (Single needs ≥ 1, Double ≥ 2, Custom ≥ its charge) | Request a smaller Custom amount, or top up |
+| `INSUFFICIENT_COMMANDS` | 422 | Not enough transfers left for this request (Single needs ≥ 1, Double ≥ 2, Custom ≥ its charge) | Request a smaller Custom amount, or top up |
 | `WALLET_NOT_FOUND` | 404 | Reclaim: wallet has no delegation from your API Key | Check the wallet address |
 | `WALLET_SHARED` | 409 | Reclaim: wallet has active delegations from another contract | Contact support |
 | `RECLAIM_IN_PROGRESS` | 409 | Reclaim: a reclaim of this wallet is already running | Retry after 2–3s |
@@ -619,10 +622,10 @@ There is **no hourly or daily request limit** per API Key. The system has **2 in
 | Type | Limit | When exceeded |
 |------|-------|---------------|
 | **IP request rate** | **15 requests/second** per IP | 429 `TOO_MANY_REQUESTS`, then the IP is temporarily blocked |
-| **Contract Quota** | Commands in your contract (see `remainingCommands` in the response body) | 422 `INSUFFICIENT_COMMANDS`; once fully used, the contract ends → 401 `INVALID_API_KEY` |
+| **Contract Quota** | Transfers in your contract (see `remainingCommands` in the response body) | 422 `INSUFFICIENT_COMMANDS`; once fully used, the contract ends → 401 `INVALID_API_KEY` |
 
 - **IP request rate** — exceeding 15 requests/second blocks your IP: **1 minute** for the first violation, **1 hour** for the second, and **permanently** from the third (violation history is kept for 30 days). While blocked, every request returns 429 `IP_BLOCKED`. Both 429 responses include a `Retry-After` header (seconds). If you need a high request rate, queue your calls on your side.
-- **Contract Quota** — total commands in your contract (counted from `EffectiveDate`). Every successful Single/Double/Custom response returns `data.commandsCharged` and `data.remainingCommands` — the commands left **after** that request (may be fractional, e.g. `33.92`). You can also check them at any time with [`GET /api/v1/resources/balance`](#45-balance--history). When the commands left are fewer than a request needs, the API returns 422 `INSUFFICIENT_COMMANDS`. When the commands left after a request fall below the smallest possible request (**1** command = a Single request or a 65,000 Energy Custom request), the contract **ends automatically** and your API Key is deactivated: further calls return **401 `INVALID_API_KEY`** (`"API key has expired"`), not 422. Contact [@askemily](https://t.me/askemily) to top up.
+- **Contract Quota** — total transfers in your contract (counted from `EffectiveDate`). Every successful Single/Double/Custom response returns `data.commandsCharged` and `data.remainingCommands` — the transfers left **after** that request (may be fractional, e.g. `33.92`). You can also check them at any time with [`GET /api/v1/resources/balance`](#45-balance--history). When the transfers left are fewer than a request needs, the API returns 422 `INSUFFICIENT_COMMANDS`. When the transfers left after a request fall below the smallest possible request (**1** transfer = a Single request or a 65,000 Energy Custom request), the contract **ends automatically** and your API Key is deactivated: further calls return **401 `INVALID_API_KEY`** (`"API key has expired"`), not 422. Contact [@askemily](https://t.me/askemily) to top up.
 
 ---
 
@@ -1016,7 +1019,7 @@ Then use `{{base_url}}` and the header `Authorization: Bearer {{api_key}}` in al
 ## 10. FAQ
 
 **Q: What happens if I call the API but don't use the Energy within 3 minutes?**  
-A: The Energy is reclaimed to the pool and the command is still deducted. Make sure your TRON transaction is ready before calling the API.
+A: The Energy is reclaimed to the pool and the transfer is still deducted. Make sure your TRON transaction is ready before calling the API.
 
 **Q: I also use another Energy provider for the same wallet. How do I avoid conflicts?**  
 A: Before delegating from the other provider, call [`POST /api/v1/resources/reclaim`](#44-reclaim-on-demand) for that wallet and wait for the `200` response — it is returned only after our Energy has been confirmed reclaimed on-chain. Our automatic reclaim will not touch the wallet while your reclaim call is running.
@@ -1025,25 +1028,25 @@ A: Before delegating from the other provider, call [`POST /api/v1/resources/recl
 A: Use Single for standard TRC-20 transfers (USDT, USDC...) to a wallet that already holds the token. Use Double for one transfer to an exchange wallet or to a wallet with a zero balance (it needs more Energy). Each call covers **one** transaction — for 2 transactions, call the API twice.
 
 **Q: When should I use Custom instead of Double?**  
-A: Use Custom when one transaction needs a specific amount of Energy that Single/Double do not match — e.g. 200,000 Energy for a heavy smart contract call. You are charged `energyAmount / 65,000` commands rounded up to 0.01 (200,000 Energy = 3.08 commands), shown in `data.commandsCharged`. For ordinary TRC-20 transfers, Single/Double remain the simplest choice.
+A: Use Custom when one transaction needs a specific amount of Energy that Single/Double do not match — e.g. 200,000 Energy for a heavy smart contract call. You are charged `energyAmount / 65,000` transfers rounded up to 0.01 (200,000 Energy = 3.08 transfers), shown in `data.commandsCharged`. For ordinary TRC-20 transfers, Single/Double remain the simplest choice.
 
 **Q: Why do I get 409 `WALLET_HAS_ACTIVE_CUSTOM` when I call the API again for the same wallet?**  
-A: The wallet still holds Custom Energy from an earlier request that has not been reclaimed yet. Custom Energy does not stack, so no new request (Single, Double or Custom) is accepted for that wallet until it is reclaimed — automatically once 90% is used or after at most 3 minutes, or immediately via [`POST /api/v1/resources/reclaim`](#44-reclaim-on-demand). No command is deducted for the rejected request. If one transaction needs more Energy, request the whole amount in a single Custom call.
+A: The wallet still holds Custom Energy from an earlier request that has not been reclaimed yet. Custom Energy does not stack, so no new request (Single, Double or Custom) is accepted for that wallet until it is reclaimed — automatically once 90% is used or after at most 3 minutes, or immediately via [`POST /api/v1/resources/reclaim`](#44-reclaim-on-demand). No transfer is deducted for the rejected request. If one transaction needs more Energy, request the whole amount in a single Custom call.
 
 **Q: How can I verify on-chain that the Energy was delegated?**  
 A: Look up each hash in `data.txHashes` on [Tronscan](https://tronscan.org) — each is a delegate (DelegateResource) transaction to your wallet. A large request may be split into several transactions; together they add up to the Energy requested.
 
-**Q: Is a command deducted for `EXTERNAL_ERROR`?**  
-A: No. Only successful requests (HTTP 200) result in a command being deducted.
+**Q: Is a transfer deducted for `EXTERNAL_ERROR`?**  
+A: No. Only successful requests (HTTP 200) result in a transfer being deducted.
 
-**Q: How do I know how many contract quota commands remain?**  
-A: Call [`GET /api/v1/resources/balance`](#45-balance--history) at any time — `data.contract.remainingCommands` is the number of commands left, and `data.history` lists your past requests. You can also read `data.remainingCommands` from any successful Single/Double/Custom response — it is the number of commands left **after** that request. It can be fractional (e.g. `33.92`) once you use Custom. When the commands left are fewer than a request needs, you will receive a 422 `INSUFFICIENT_COMMANDS`. Once they drop below 1, the contract ends and your key returns 401 `INVALID_API_KEY`. To top up, contact [@askemily](https://t.me/askemily).
+**Q: How do I know how many contract quota transfers remain?**  
+A: Call [`GET /api/v1/resources/balance`](#45-balance--history) at any time — `data.contract.remainingCommands` is the number of transfers left, and `data.history` lists your past requests. You can also read `data.remainingCommands` from any successful Single/Double/Custom response — it is the number of transfers left **after** that request. It can be fractional (e.g. `33.92`) once you use Custom. When the transfers left are fewer than a request needs, you will receive a 422 `INSUFFICIENT_COMMANDS`. Once they drop below 1, the contract ends and your key returns 401 `INVALID_API_KEY`. To top up, contact [@askemily](https://t.me/askemily).
 
-**Q: How much does each command cost?**  
-A: Read `data.unitPrice` from any successful Single/Double/Custom response. It is the per-command price in your contract's currency (`TRX` or `USDT`), exactly as stated in your contract. Each request costs `data.commandsCharged × unitPrice.amount` (Single = 1 command, Double = 2, Custom = `energyAmount / 65,000` rounded up to 0.01).
+**Q: How much does each transfer cost?**  
+A: Read `data.unitPrice` from any successful Single/Double/Custom response. It is the per-transfer price in your contract's currency (`TRX` or `USDT`), exactly as stated in your contract. Each request costs `data.commandsCharged × unitPrice.amount` (Single = 1 transfer, Double = 2, Custom = `energyAmount / 65,000` rounded up to 0.01).
 
-**Q: I have a fractional number of commands left (e.g. 1.50). Can I still use all of it?**  
-A: Yes, as long as at least 1 command is left — use Single (1 command) or a Custom request whose charge fits, e.g. 1.50 commands = up to 97,500 Energy. Double needs 2 commands. Every request needs at least 1 command, so once less than 1 command is left nothing can be requested any more and the contract ends automatically.
+**Q: I have a fractional number of transfers left (e.g. 1.50). Can I still use all of it?**  
+A: Yes, as long as at least 1 transfer is left — use Single (1 transfer) or a Custom request whose charge fits, e.g. 1.50 transfers = up to 97,500 Energy. Double needs 2 transfers. Every request needs at least 1 transfer, so once less than 1 transfer is left nothing can be requested any more and the contract ends automatically.
 
 **Q: My IP is blocked — what should I do?**  
 A: Contact support via Telegram with your IP address to get it unblocked.

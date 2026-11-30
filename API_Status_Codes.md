@@ -24,13 +24,13 @@
 |-----------|---------|----------------|
 | `200` | Success | Request was processed successfully |
 | `400` | Bad Request | Request is missing fields or has an invalid format (Balance: invalid `cursor`) |
-| `401` | Unauthorized | API Key is missing, invalid, or expired (including after the contract has ended because all commands were used) |
+| `401` | Unauthorized | API Key is missing, invalid, or expired (including after the contract has ended because all transfers were used) |
 | `403` | Forbidden (non-JSON) | Blocked by the network edge (Cloudflare security rules) before reaching the API, returned as an HTML page — see [Non-JSON responses](#non-json-responses-520--530) |
 | `404` | Not Found | Reclaim: the wallet has no delegation from your API Key (`WALLET_NOT_FOUND`). Also returned with an **empty body** when the URL does not exist |
 | `405` | Method Not Allowed | Wrong HTTP method for the URL (e.g. `GET /api/v1/resources/single`). Empty body |
 | `415` | Unsupported Media Type | `Content-Type` is missing or is not `application/json` — [ProblemDetails format](#-400--bad-request) |
 | `409` | Conflict | Delegate: the wallet still holds Custom Energy that has not been reclaimed. Reclaim: the wallet is shared with another contract, or a reclaim is already in progress |
-| `422` | Unprocessable Entity | Request is valid but cannot be executed (not enough commands left for this request, contract expired...) |
+| `422` | Unprocessable Entity | Request is valid but cannot be executed (not enough transfers left for this request, contract expired...) |
 | `429` | Too Many Requests | More than 15 requests/second from your IP, or IP blocked |
 | `500` | Internal Server Error | Internal system error, or the TRON delegate backend failed |
 | `502` / `503` | Service Unavailable | The service is temporarily unavailable (maintenance or failover) |
@@ -70,7 +70,7 @@
 ```
 **Endpoint:** `POST /api/v1/resources/custom-energy` only.  
 **Cause:** `energyAmount` is missing, ≤ 0, or outside the allowed range of **65,000 – 1,690,000** Energy per request.  
-**Resolution:** Send an `energyAmount` within the limits. No command is deducted.
+**Resolution:** Send an `energyAmount` within the limits. No transfer is deducted.
 
 ---
 
@@ -84,7 +84,7 @@
 }
 ```
 **Cause:** A field value is invalid.  
-**Resolution:** Verify the format of the request body. No command is deducted.
+**Resolution:** Verify the format of the request body. No transfer is deducted.
 
 > ℹ️ **Errors in the standard ProblemDetails format.** A few requests are rejected by the web framework before our code runs, so the body does **not** have `success`/`errorCode`. It uses `Content-Type: application/problem+json` and the fields `type`, `title`, `status`, `errors` and `traceId`:
 >
@@ -103,7 +103,7 @@
 > }
 > ```
 >
-> **Resolution:** Do not retry. Send `Content-Type: application/json` and a valid JSON body. No command is deducted.
+> **Resolution:** Do not retry. Send `Content-Type: application/json` and a valid JSON body. No transfer is deducted.
 
 ---
 
@@ -154,7 +154,7 @@
 - Verify the API Key is correct (copy/paste again from the original source)
 - The API Key may have been deactivated by an admin — contact support
 - The key may have exceeded its `ExpiryDays`
-- **Your contract has ended because all commands were used** (message `"API key has expired"`): when the commands left fall below 1 (the smallest possible request), the contract ends automatically and the key is deactivated — contact support to top up or renew
+- **Your contract has ended because all transfers were used** (message `"API key has expired"`): when the transfers left fall below 1 (the smallest possible request), the contract ends automatically and the key is deactivated — contact support to top up or renew
 
 ---
 
@@ -221,14 +221,14 @@
 }
 ```
 **Endpoint:** `POST /api/v1/resources/single`, `/double`, `/custom-energy`.  
-**Cause:** The wallet still holds Custom Energy from an earlier request (from any API key) that has not been reclaimed yet. Custom Energy does not stack, so no new delegation is accepted for that wallet until it is reclaimed. No command is deducted.  
+**Cause:** The wallet still holds Custom Energy from an earlier request (from any API key) that has not been reclaimed yet. Custom Energy does not stack, so no new delegation is accepted for that wallet until it is reclaimed. No transfer is deducted.  
 **Resolution:** Use the current Energy, call `POST /api/v1/resources/reclaim` for the wallet (unused Energy is not refunded), or wait until it is reclaimed automatically (once 90% is used, or after at most 3 minutes), then retry. If one transaction needs more Energy, request the whole amount in a single Custom call (up to 1,690,000).
 
 ---
 
 ### 🔴 422 — Unprocessable Entity
 
-> These errors occur when the API Key is valid but the delegate command cannot be executed due to business logic constraints.
+> These errors occur when the API Key is valid but the delegate request cannot be executed due to business logic constraints.
 
 ---
 
@@ -269,14 +269,14 @@
   "message": "Insufficient commands: 1.5 remaining, 2 required (Total=40, Used=38.5)."
 }
 ```
-**Cause:** The commands left in the Contract are fewer than this request needs (remaining commands can be fractional, e.g. 1.5).
-- Single: needs 1 command
-- Double: needs 2 commands
-- Custom: needs `energyAmount / 65,000` rounded up to 0.01 (e.g. 200,000 Energy = 3.08 commands)  
+**Cause:** The transfers left in the Contract are fewer than this request needs (remaining transfers can be fractional, e.g. 1.5).
+- Single: needs 1 transfer
+- Double: needs 2 transfers
+- Custom: needs `energyAmount / 65,000` rounded up to 0.01 (e.g. 200,000 Energy = 3.08 transfers)  
 
-**Resolution:** Request a smaller Custom amount that fits the remaining commands (e.g. 1.5 commands = up to 97,500 Energy), or contact the admin to top up the Contract.
+**Resolution:** Request a smaller Custom amount that fits the remaining transfers (e.g. 1.5 transfers = up to 97,500 Energy), or contact the admin to top up the Contract.
 
-> ℹ️ You get `INSUFFICIENT_COMMANDS` only while some commands are still left. Once the commands left fall below **1**, the contract ends automatically and every call returns **401 `INVALID_API_KEY`** instead — see [`INVALID_API_KEY`](#invalid_api_key).
+> ℹ️ You get `INSUFFICIENT_COMMANDS` only while some transfers are still left. Once the transfers left fall below **1**, the contract ends automatically and every call returns **401 `INVALID_API_KEY`** instead — see [`INVALID_API_KEY`](#invalid_api_key).
 
 ---
 
@@ -335,7 +335,7 @@
 **Resolution:**
 - Retry after a few seconds
 - If the error persists (> 5 minutes), contact support with the `requestId`
-- **Note:** Commands are **NOT deducted** when `EXTERNAL_ERROR` occurs
+- **Note:** Transfers are **NOT deducted** when `EXTERNAL_ERROR` occurs
 
 ---
 
@@ -369,7 +369,7 @@
 **Resolution:**
 - Retry after 5–10 seconds
 - If the error persists, contact support with the `requestId`
-- **Commands are NOT deducted** when `INTERNAL_ERROR` occurs
+- **Transfers are NOT deducted** when `INTERNAL_ERROR` occurs
 
 ---
 
@@ -411,10 +411,10 @@ These errors come from the gateway in front of the API, not from the API itself.
 }
 ```
 **HTTP status:** `504`  
-**Cause:** The API did not answer within 90 seconds. The request **may or may not** have been processed — Energy may have been delegated and commands deducted.  
+**Cause:** The API did not answer within 90 seconds. The request **may or may not** have been processed — Energy may have been delegated and transfers deducted.  
 **Resolution:**
 - **Do not retry blindly.** Check the wallet's Energy on Tronscan first; retry only if the Energy was not delegated. A repeated Single/Double request is charged again
-- A repeated Custom request for a wallet that already received Custom Energy returns 409 `WALLET_HAS_ACTIVE_CUSTOM` (no command deducted)
+- A repeated Custom request for a wallet that already received Custom Energy returns 409 `WALLET_HAS_ACTIVE_CUSTOM` (no transfer deducted)
 - Contact support with the `traceId` if unsure
 
 ---
@@ -441,7 +441,7 @@ All API traffic passes through Cloudflare. When Cloudflare cannot get a valid an
 | Other `5xx` non-JSON | — | Unknown | Came back **immediately** → retry after 5s (max 3 attempts) · Came back **after a long wait** → handle as `GATEWAY_TIMEOUT` |
 
 **Notes:**
-- **When in doubt, assume the request may have been processed.** A repeated Single/Double request is charged again; a repeated Custom request for a wallet that already received Custom Energy returns 409 `WALLET_HAS_ACTIVE_CUSTOM` (no command deducted).
+- **When in doubt, assume the request may have been processed.** A repeated Single/Double request is charged again; a repeated Custom request for a wallet that already received Custom Energy returns 409 `WALLET_HAS_ACTIVE_CUSTOM` (no transfer deducted).
 - Check the `Content-Type` response header before parsing: JSON errors from the API use `application/json` (or `application/problem+json` for the [ProblemDetails errors](#-400--bad-request)), Cloudflare and gateway error pages use `text/html`, and `404`/`405` have no body.
 - When contacting support, send the **`cf-ray` response header** (also shown as *Ray ID* at the bottom of the HTML page), the time of the request (UTC) and the wallet address.
 - If these errors persist for more than 5 minutes, contact support.
@@ -450,7 +450,7 @@ All API traffic passes through Cloudflare. When Cloudflare cannot get a valid an
 
 #### Client-side timeouts and connection errors
 
-The network edge and the gateway wait up to about **100 seconds** for the API to answer. If your HTTP client gives up earlier, or the connection drops after the request was sent, you get **no response at all** — but the API may still process the request (delegate Energy and deduct commands).
+The network edge and the gateway wait up to about **100 seconds** for the API to answer. If your HTTP client gives up earlier, or the connection drops after the request was sent, you get **no response at all** — but the API may still process the request (delegate Energy and deduct transfers).
 
 - Set your HTTP client timeout to **at least 120 seconds** for Single, Double, Custom and Reclaim, so that you receive the `504`/`524` instead of timing out yourself.
 - **Client timeout, or connection reset after the request was sent** → handle as `GATEWAY_TIMEOUT`: check the wallet's Energy on Tronscan before retrying.
@@ -470,7 +470,7 @@ Call API
   │
   ├─ 401 ──→ Check API Key
   │            ├─ MISSING_AUTH     → Add Authorization header
-  │            └─ INVALID_API_KEY  → Contact admin (also: contract ended, all commands used)
+  │            └─ INVALID_API_KEY  → Contact admin (also: contract ended, all transfers used)
   │
   ├─ 404 ──→ Reclaim: WALLET_NOT_FOUND → Check the wallet address
   │
@@ -552,9 +552,9 @@ Call API
 
 ## Important Notes on Billing
 
-| Scenario | Command deducted? |
+| Scenario | Transfer deducted? |
 |----------|-------------------|
-| Successful request (200) | ✅ `data.commandsCharged` commands deducted (Single 1, Double 2, Custom `energyAmount / 65,000` rounded up to 0.01, e.g. 3.08) |
+| Successful request (200) | ✅ `data.commandsCharged` transfers deducted (Single 1, Double 2, Custom `energyAmount / 65,000` rounded up to 0.01, e.g. 3.08) |
 | `EXTERNAL_ERROR` | ❌ Not deducted |
 | `INTERNAL_ERROR` | ❌ Not deducted |
 | `CONTRACT_*` / `INSUFFICIENT_COMMANDS` (422) | ❌ Not deducted |
@@ -564,5 +564,5 @@ Call API
 | `SERVICE_UNAVAILABLE` (502/503) | ❌ Usually not — but if the API stopped while processing, it may have been: check the wallet's Energy |
 | ⚠️ `GATEWAY_TIMEOUT` (504), non-JSON `520`/`524`, client timeout | ⚠️ **May have been deducted** — check the wallet's Energy before retrying |
 | Non-JSON `521`/`522`/`523`/`525`/`526`/`530`, `403` and other `4xx` | ❌ Not deducted (the request did not reach the API) |
-| `POST /reclaim` (any result) | ❌ Not deducted — and commands already charged for the reclaimed delegations are not refunded |
+| `POST /reclaim` (any result) | ❌ Not deducted — and transfers already charged for the reclaimed delegations are not refunded |
 | `GET /balance` (any result) | ❌ Not deducted |
