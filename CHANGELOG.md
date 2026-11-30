@@ -9,6 +9,11 @@ All notable changes to the 6789TRX API and its documentation. The full API refer
 ## 1.6.3 — November 2026
 
 - Documented the **Cloudflare network errors `520`–`530`**. They are returned as an **HTML page, not JSON** (no `errorCode`/`traceId`), so use the HTTP status code and check `Content-Type` before parsing. On `520` and `524` the request **may** have been processed — check the wallet's Energy before retrying; on `521`, `522`, `523`, `525`, `526`, `530` it did not reach the API — retry after 5 seconds. Send the `cf-ray` header to support. See [API_Status_Codes.md](./API_Status_Codes.md#non-json-responses-520--530). The [Node.js sample](./README.md#81-nodejs--typescript) now checks for non-JSON responses.
+- Documented non-JSON **`403`** (blocked by Cloudflare security rules — do not retry, send the `cf-ray` header and your server IP to support), `502`/`503`/`504` returned as an HTML page (handle as `SERVICE_UNAVAILABLE` / `GATEWAY_TIMEOUT`), `404`/`405` with an empty body (wrong URL or method) and other non-JSON **`4xx`** (do not retry).
+- Documented the **ProblemDetails** errors (`application/problem+json`, no `errorCode`): `400` for an invalid JSON body or a field of the wrong type, `415` for a missing `Content-Type: application/json`. See [API_Status_Codes.md](./API_Status_Codes.md#-400--bad-request).
+- ⚠️ Documented **client-side timeouts**: set your HTTP client timeout to **at least 120 seconds** (the network edge and gateway wait up to about 100 seconds). If your client times out or the connection drops after sending, the request may have been processed — handle it as `GATEWAY_TIMEOUT`. See [Client-side timeouts](./API_Status_Codes.md#client-side-timeouts-and-connection-errors).
+- The [Python](./README.md#82-python), [PHP](./README.md#83-php) and [Go](./README.md#84-go) samples now check `Content-Type` before parsing, and all samples use a 120-second timeout.
+- The Retry Notes and Billing tables in [API_Status_Codes.md](./API_Status_Codes.md#retry-notes) now cover `502`/`503`/`504`, the non-JSON responses and client timeouts. Fixed the `INVALID_ENERGY_AMOUNT` example message (minimum is 65,000).
 
 ## 1.6.2 — November 2026
 

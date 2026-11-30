@@ -4,7 +4,7 @@
 > **Base URL:** `https://enterprise-api.watchlist.win`  
 > **Last Updated:** November 2026
 
-> 🆕 **What's new in 1.6.3:** Documented Cloudflare network errors **`520`–`530`** (HTML page, not JSON): on `520`/`524` the request **may** have been processed — check the wallet's Energy before retrying. See [Non-JSON responses](./API_Status_Codes.md#non-json-responses-520--530).  
+> 🆕 **What's new in 1.6.3:** Documented Cloudflare network errors **`520`–`530`** and **`403`** (HTML page, not JSON): on `520`/`524` the request **may** have been processed — check the wallet's Energy before retrying. Set your HTTP client timeout to **at least 120 seconds**; on a client timeout the request may also have been processed. See [Non-JSON responses](./API_Status_Codes.md#non-json-responses-520--530).  
 > **1.6.2:** ⚠️ `data.data.timestamp` (Single/Double/Custom) and `data.reclaimedAt` (Reclaim) are now in **UTC** (`Z` suffix) instead of UTC+7 — every time returned by the API is now UTC.  
 > 📋 Full version history: [CHANGELOG.md](./CHANGELOG.md)
 
@@ -126,9 +126,12 @@ All responses return JSON in a unified structure:
 | Code | Meaning |
 |------|---------|
 | `200` | Success |
-| `400` | Malformed request or missing field (Balance: invalid `cursor`) |
+| `400` | Malformed request or missing field (Balance: invalid `cursor`). Invalid JSON or a field of the wrong type returns the standard [ProblemDetails](./API_Status_Codes.md#-400--bad-request) format (`application/problem+json`, no `errorCode`) |
 | `401` | Missing or invalid API Key |
-| `404` | Reclaim: the wallet has no delegation from your API Key |
+| `403` | Blocked by Cloudflare security rules (HTML page, **not JSON**) — do not retry, contact support with the `cf-ray` header. See [Non-JSON responses](./API_Status_Codes.md#non-json-responses-520--530) |
+| `404` | Reclaim: the wallet has no delegation from your API Key. Also returned with an empty body for a URL that does not exist |
+| `405` | Wrong HTTP method for the URL (empty body) |
+| `415` | `Content-Type` missing or not `application/json` ([ProblemDetails](./API_Status_Codes.md#-400--bad-request) format) |
 | `409` | Delegate: the wallet still holds Custom Energy that has not been reclaimed (`WALLET_HAS_ACTIVE_CUSTOM`). Reclaim: the wallet cannot be reclaimed right now (shared with another contract, or a reclaim is already in progress) |
 | `422` | Valid request but cannot be processed (not enough commands left for this request, contract expired...) |
 | `429` | Too many requests from your IP (> 15 requests/second) or IP blocked |
@@ -599,6 +602,11 @@ When the loop ends you have your most recent `maxItems` requests. If you need ol
 | `SERVICE_UNAVAILABLE` | 502 / 503 | The service is temporarily unavailable (maintenance or failover); usually the request did not reach the API | Retry after `Retry-After` seconds (5s); for Single/Double, check the wallet's Energy first |
 | `GATEWAY_TIMEOUT` | 504 | The service did not answer in time; the request **may or may not** have been processed | Check the wallet's Energy on Tronscan before retrying — a repeated Single/Double request is charged again |
 | *(none — HTML page)* | 520 – 530 | Cloudflare could not get a valid answer from the API (e.g. `520` connection closed, `524` timeout). No JSON body | `520`/`524`: handle as `GATEWAY_TIMEOUT`. Others: retry after 5s. Send the `cf-ray` header to support |
+| *(none — HTML page)* | 502 / 503 / 504 | The gateway error came back as an HTML page instead of JSON | Handle by status: `502`/`503` as `SERVICE_UNAVAILABLE`, `504` as `GATEWAY_TIMEOUT` |
+| *(none — HTML page)* | 403 / other 4xx | `403`: blocked by Cloudflare security rules. Other 4xx: rejected before reaching the API (request too large) | Do not retry. `403`: contact support with the `cf-ray` header and your server IP |
+| *(none — empty body)* | 404 / 405 | Wrong URL or wrong HTTP method | Do not retry, check the URL and method |
+| *(ProblemDetails)* | 400 / 415 | Invalid JSON body, field of the wrong type, or missing `Content-Type: application/json` | Do not retry, fix the request. See [ProblemDetails](./API_Status_Codes.md#-400--bad-request) |
+| *(no response)* | — | Your HTTP client timed out or the connection dropped after sending | Handle as `GATEWAY_TIMEOUT` — check the wallet's Energy first. Use a client timeout of at least 120 seconds |
 
 > 📖 Full details for each error code: [API_Status_Codes.md](./API_Status_Codes.md)
 
@@ -649,8 +657,12 @@ Call API
   ├─ 520–530 / Non-JSON response (Cloudflare HTML error page) — use the HTTP status, do not parse JSON
   │     ├─ 520, 524 → May have been processed: treat as GATEWAY_TIMEOUT, check the wallet's Energy first
   │     ├─ 521, 522, 523, 525, 526, 530 → Did not reach the API: retry after 5s (max 3 attempts)
-  │     └─ other → returned immediately: retry after 5s · after a long wait: treat as GATEWAY_TIMEOUT
-  └─ 401/400/422 (other) → Do not retry, review your config
+  │     ├─ 403 → Blocked by Cloudflare: do not retry, contact support with the cf-ray header
+  │     ├─ 502/503 → Treat as SERVICE_UNAVAILABLE · 504 → Treat as GATEWAY_TIMEOUT
+  │     ├─ 404/405 (empty body), other 4xx → Do not retry, check the URL, method and request
+  │     └─ other 5xx → returned immediately: retry after 5s · after a long wait: treat as GATEWAY_TIMEOUT
+  ├─ No response (client timeout / connection reset after sending) → Treat as GATEWAY_TIMEOUT, check the wallet's Energy first
+  └─ 401/400/415/422 (other) → Do not retry, review your config
 ```
 
 ---
@@ -671,9 +683,12 @@ async function delegateSingle(walletAddress: string): Promise<string> {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ walletAddress }),
+    // Longer than the ~100s edge/gateway timeout. On a client timeout the request may have been
+    // processed: check the wallet's Energy before retrying.
+    signal: AbortSignal.timeout(120_000),
   });
 
-  // Cloudflare errors (520–530) are HTML pages, not JSON — check before parsing.
+  // Cloudflare errors (403, 520–530) are HTML pages, not JSON — check before parsing.
   // On 520/524 the request may have been processed: check the wallet's Energy before retrying.
   if (!response.headers.get('content-type')?.includes('application/json')) {
     const rayId = response.headers.get('cf-ray');
@@ -726,29 +741,38 @@ HEADERS = {
     'Content-Type': 'application/json',
 }
 
+# Longer than the ~100s edge/gateway timeout. On requests.Timeout the request may have
+# been processed: check the wallet's Energy before retrying.
+TIMEOUT = 120
+
+def _parse(response: requests.Response) -> dict:
+    # Cloudflare errors (403, 520–530) are HTML pages, not JSON — check before parsing.
+    # On 520/524 the request may have been processed: check the wallet's Energy before retrying.
+    if 'application/json' not in response.headers.get('Content-Type', ''):
+        ray_id = response.headers.get('cf-ray')
+        raise Exception(f'[HTTP_{response.status_code}] Non-JSON response (cf-ray: {ray_id})')
+    result = response.json()
+    if not result['success']:
+        raise Exception(f"[{result['errorCode']}] {result['message']}")
+    return result['data']
+
 def delegate_single(wallet_address: str) -> dict:
     response = requests.post(
         f'{BASE_URL}/api/v1/resources/single',
         headers=HEADERS,
         json={'walletAddress': wallet_address},
-        timeout=15,
+        timeout=TIMEOUT,
     )
-    result = response.json()
-    if not result['success']:
-        raise Exception(f"[{result['errorCode']}] {result['message']}")
-    return result['data']
+    return _parse(response)
 
 def delegate_double(wallet_address: str) -> dict:
     response = requests.post(
         f'{BASE_URL}/api/v1/resources/double',
         headers=HEADERS,
         json={'walletAddress': wallet_address},
-        timeout=15,
+        timeout=TIMEOUT,
     )
-    result = response.json()
-    if not result['success']:
-        raise Exception(f"[{result['errorCode']}] {result['message']}")
-    return result['data']
+    return _parse(response)
 
 def delegate_with_retry(wallet_address: str, max_retries: int = 3) -> dict:
     retryable = {'EXTERNAL_ERROR', 'INTERNAL_ERROR'}
@@ -791,11 +815,26 @@ function delegateSingle(string $walletAddress): array {
             'Content-Type: application/json',
         ],
         CURLOPT_POSTFIELDS     => json_encode(['walletAddress' => $walletAddress]),
-        CURLOPT_TIMEOUT        => 15,
+        CURLOPT_TIMEOUT        => 120, // longer than the ~100s edge/gateway timeout
     ]);
-    $body   = curl_exec($ch);
-    $result = json_decode($body, true);
+    $body = curl_exec($ch);
+    if ($body === false) {
+        $error = curl_error($ch);
+        curl_close($ch);
+        // Timeout or connection error: the request may have been processed —
+        // check the wallet's Energy before retrying.
+        throw new Exception("[NETWORK_ERROR] $error");
+    }
+    $status      = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $contentType = curl_getinfo($ch, CURLINFO_CONTENT_TYPE) ?? '';
     curl_close($ch);
+
+    // Cloudflare errors (403, 520–530) are HTML pages, not JSON — check before parsing.
+    // On 520/524 the request may have been processed: check the wallet's Energy before retrying.
+    if (strpos($contentType, 'application/json') === false) {
+        throw new Exception("[HTTP_$status] Non-JSON response");
+    }
+    $result = json_decode($body, true);
 
     if (!$result['success']) {
         throw new Exception("[{$result['errorCode']}] {$result['message']}");
@@ -840,6 +879,7 @@ import (
     "fmt"
     "net/http"
     "os"
+    "strings"
     "time"
 )
 
@@ -875,14 +915,25 @@ func delegateSingle(walletAddress string) (*DelegateResponse, error) {
     req.Header.Set("Authorization", "Bearer "+os.Getenv("TRX_API_KEY"))
     req.Header.Set("Content-Type", "application/json")
 
-    resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+    // Longer than the ~100s edge/gateway timeout
+    resp, err := (&http.Client{Timeout: 120 * time.Second}).Do(req)
     if err != nil {
+        // Timeout or connection error: the request may have been processed —
+        // check the wallet's Energy before retrying.
         return nil, err
     }
     defer resp.Body.Close()
 
+    // Cloudflare errors (403, 520–530) are HTML pages, not JSON — check before parsing.
+    // On 520/524 the request may have been processed: check the wallet's Energy before retrying.
+    if !strings.Contains(resp.Header.Get("Content-Type"), "application/json") {
+        return nil, fmt.Errorf("[HTTP_%d] Non-JSON response (cf-ray: %s)", resp.StatusCode, resp.Header.Get("Cf-Ray"))
+    }
+
     var result DelegateResponse
-    json.NewDecoder(resp.Body).Decode(&result)
+    if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+        return nil, fmt.Errorf("[HTTP_%d] invalid JSON response: %w", resp.StatusCode, err)
+    }
 
     if !result.Success {
         return nil, fmt.Errorf("[%s] %s", result.ErrorCode, result.Message)

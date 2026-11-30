@@ -25,7 +25,10 @@
 | `200` | Success | Request was processed successfully |
 | `400` | Bad Request | Request is missing fields or has an invalid format (Balance: invalid `cursor`) |
 | `401` | Unauthorized | API Key is missing, invalid, or expired (including after the contract has ended because all commands were used) |
-| `404` | Not Found | Reclaim: the wallet has no delegation from your API Key |
+| `403` | Forbidden (non-JSON) | Blocked by the network edge (Cloudflare security rules) before reaching the API, returned as an HTML page — see [Non-JSON responses](#non-json-responses-520--530) |
+| `404` | Not Found | Reclaim: the wallet has no delegation from your API Key (`WALLET_NOT_FOUND`). Also returned with an **empty body** when the URL does not exist |
+| `405` | Method Not Allowed | Wrong HTTP method for the URL (e.g. `GET /api/v1/resources/single`). Empty body |
+| `415` | Unsupported Media Type | `Content-Type` is missing or is not `application/json` — [ProblemDetails format](#-400--bad-request) |
 | `409` | Conflict | Delegate: the wallet still holds Custom Energy that has not been reclaimed. Reclaim: the wallet is shared with another contract, or a reclaim is already in progress |
 | `422` | Unprocessable Entity | Request is valid but cannot be executed (not enough commands left for this request, contract expired...) |
 | `429` | Too Many Requests | More than 15 requests/second from your IP, or IP blocked |
@@ -62,7 +65,7 @@
   "success": false,
   "data": null,
   "errorCode": "INVALID_ENERGY_AMOUNT",
-  "message": "EnergyAmount must be between 5000 and 1690000."
+  "message": "EnergyAmount must be between 65000 and 1690000."
 }
 ```
 **Endpoint:** `POST /api/v1/resources/custom-energy` only.  
@@ -80,8 +83,27 @@
   "message": "..."
 }
 ```
-**Cause:** The request body is not valid JSON, or a field value is invalid.  
-**Resolution:** Verify `Content-Type: application/json` and the format of the request body.
+**Cause:** A field value is invalid.  
+**Resolution:** Verify the format of the request body. No command is deducted.
+
+> ℹ️ **Errors in the standard ProblemDetails format.** A few requests are rejected by the web framework before our code runs, so the body does **not** have `success`/`errorCode`. It uses `Content-Type: application/problem+json` and the fields `type`, `title`, `status`, `errors` and `traceId`:
+>
+> | HTTP | When | Example `title` |
+> |------|------|-----------------|
+> | `400` | The body is not valid JSON, is empty, or a field has the wrong type (e.g. `"energyAmount": "abc"`) | `One or more validation errors occurred.` |
+> | `415` | `Content-Type` is missing or is not `application/json` | `Unsupported Media Type` |
+>
+> ```json
+> {
+>   "type": "https://tools.ietf.org/html/rfc9110#section-15.5.1",
+>   "title": "One or more validation errors occurred.",
+>   "status": 400,
+>   "errors": { "$.energyAmount": ["The JSON value could not be converted to System.Int64. ..."] },
+>   "traceId": "00-8f3a1c2b9d4e5f60718293a4b5c6d7e8-1a2b3c4d5e6f7a8b-00"
+> }
+> ```
+>
+> **Resolution:** Do not retry. Send `Content-Type: application/json` and a valid JSON body. No command is deducted.
 
 ---
 
@@ -409,14 +431,30 @@ All API traffic passes through Cloudflare. When Cloudflare cannot get a valid an
 | `523` | Origin is unreachable | No | Retry after 5 seconds (max 3 attempts) |
 | `524` | A timeout occurred — the API accepted the request but did not answer in time | ⚠️ **Maybe** | Handle as `GATEWAY_TIMEOUT`: check the wallet's Energy on Tronscan before retrying |
 | `525` / `526` | SSL handshake failed / invalid SSL certificate | No | Retry after 5 seconds; contact support if it persists |
-| `530` | Origin error (usually shown with a Cloudflare `1xxx` error) | No | Retry after 5 seconds (max 3 attempts) |
-| Any other non-JSON response | — | Unknown | Came back **immediately** → retry after 5s · Came back **after a long wait** → handle as `GATEWAY_TIMEOUT` |
+| `530` | Origin error (usually shown with a Cloudflare `1xxx` error, e.g. `1033` — the tunnel to our server is down) | No | Retry after 5 seconds (max 3 attempts) |
+| `403` | Blocked by Cloudflare security rules (firewall / bot protection, often shown with error `1020` *Access denied*) | No | **Do not retry.** Contact support with the `cf-ray` header and your server's public IP so it can be allowed |
+| `502` / `503` as an HTML page | Same as `SERVICE_UNAVAILABLE`: the network edge or the gateway could not reach the API | Usually not | Handle as `SERVICE_UNAVAILABLE`: retry after 5s (max 3 attempts); Single/Double: check the wallet's Energy first |
+| `504` as an HTML page | Same as `GATEWAY_TIMEOUT` | ⚠️ **Maybe** | Handle as `GATEWAY_TIMEOUT`: check the wallet's Energy on Tronscan before retrying |
+| `404` / `405` with an empty body | Wrong URL or wrong HTTP method | No | **Do not retry.** Check the URL and the method |
+| `413` | Request body larger than 10 MB | No | **Do not retry.** |
+| Other `4xx` non-JSON (e.g. `400`, `414`) | The request was rejected before reaching the API (e.g. headers or URL too large) | No | **Do not retry.** Check the request |
+| Other `5xx` non-JSON | — | Unknown | Came back **immediately** → retry after 5s (max 3 attempts) · Came back **after a long wait** → handle as `GATEWAY_TIMEOUT` |
 
 **Notes:**
 - **When in doubt, assume the request may have been processed.** A repeated Single/Double request is charged again; a repeated Custom request for a wallet that already received Custom Energy returns 409 `WALLET_HAS_ACTIVE_CUSTOM` (no command deducted).
-- Check the `Content-Type` response header before parsing: JSON errors from the API use `application/json`, Cloudflare error pages use `text/html`.
+- Check the `Content-Type` response header before parsing: JSON errors from the API use `application/json` (or `application/problem+json` for the [ProblemDetails errors](#-400--bad-request)), Cloudflare and gateway error pages use `text/html`, and `404`/`405` have no body.
 - When contacting support, send the **`cf-ray` response header** (also shown as *Ray ID* at the bottom of the HTML page), the time of the request (UTC) and the wallet address.
 - If these errors persist for more than 5 minutes, contact support.
+
+---
+
+#### Client-side timeouts and connection errors
+
+The network edge and the gateway wait up to about **100 seconds** for the API to answer. If your HTTP client gives up earlier, or the connection drops after the request was sent, you get **no response at all** — but the API may still process the request (delegate Energy and deduct commands).
+
+- Set your HTTP client timeout to **at least 120 seconds** for Single, Double, Custom and Reclaim, so that you receive the `504`/`524` instead of timing out yourself.
+- **Client timeout, or connection reset after the request was sent** → handle as `GATEWAY_TIMEOUT`: check the wallet's Energy on Tronscan before retrying.
+- **Connection failed before the request was sent** (DNS failure, connection refused, TLS handshake error) → the request did not reach the API: retry after 5 seconds (max 3 attempts).
 
 ---
 
@@ -427,7 +465,7 @@ Call API
   │
   ├─ 200 ──→ Execute the TRON transaction within 3 minutes ✅
   │
-  ├─ 400 ──→ Fix the request, do not retry (incl. INVALID_ENERGY_AMOUNT)
+  ├─ 400/415 ──→ Fix the request, do not retry (incl. INVALID_ENERGY_AMOUNT and ProblemDetails errors)
   │            └─ INVALID_CURSOR → Balance: restart from the first page (no cursor)
   │
   ├─ 401 ──→ Check API Key
@@ -450,20 +488,29 @@ Call API
   │            ├─ TOO_MANY_REQUESTS → Slow down, wait per Retry-After header
   │            └─ IP_BLOCKED        → Contact support
   │
-  └─ 500 ──→ Retry, then contact support
-               ├─ RECLAIM_NOT_CONFIRMED → Retry the reclaim after a few seconds
-               ├─ EXTERNAL_ERROR → Retry after 5s (max 3 attempts)
-               └─ INTERNAL_ERROR → Retry after 10s (max 3 attempts)
+  ├─ 500 ──→ Retry, then contact support
+  │            ├─ RECLAIM_NOT_CONFIRMED → Retry the reclaim after a few seconds
+  │            ├─ EXTERNAL_ERROR        → Retry after 5s (max 3 attempts)
+  │            └─ INTERNAL_ERROR        → Retry after 10s (max 3 attempts)
   │
-  └─ 502/503/504 ──→ Gateway error
-               ├─ SERVICE_UNAVAILABLE → Retry after Retry-After (5s), max 3 attempts
-               │                        (Single/Double: check the wallet's Energy first)
-               └─ GATEWAY_TIMEOUT     → Check the wallet's Energy before retrying
+  ├─ 502/503/504 ──→ Gateway error (JSON)
+  │            ├─ SERVICE_UNAVAILABLE → Retry after Retry-After (5s), max 3 attempts
+  │            │                        (Single/Double: check the wallet's Energy first)
+  │            └─ GATEWAY_TIMEOUT     → Check the wallet's Energy before retrying
   │
-  └─ 520–530 / Non-JSON (Cloudflare HTML page) ──→ Use the HTTP status, do not parse JSON
-               ├─ 520, 524       → May have been processed: handle as GATEWAY_TIMEOUT
-               ├─ 521/522/523/525/526/530 → Not processed: retry after 5s, max 3 attempts
-               └─ Other          → Immediate: retry after 5s · After a long wait: handle as GATEWAY_TIMEOUT
+  ├─ Non-JSON (Cloudflare HTML page) ──→ Use the HTTP status, do not parse JSON
+  │            ├─ 520, 524                → May have been processed: handle as GATEWAY_TIMEOUT
+  │            ├─ 521/522/523/525/526/530 → Not processed: retry after 5s, max 3 attempts
+  │            ├─ 502/503 (HTML)          → Handle as SERVICE_UNAVAILABLE
+  │            ├─ 504 (HTML)              → Handle as GATEWAY_TIMEOUT
+  │            ├─ 403                     → Blocked by Cloudflare: do not retry, contact support with cf-ray
+  │            ├─ 404/405 (empty body)    → Wrong URL or method: do not retry
+  │            ├─ Other 4xx               → Do not retry, check the request
+  │            └─ Other 5xx               → Immediate: retry after 5s · After a long wait: handle as GATEWAY_TIMEOUT
+  │
+  └─ No response ──→ Client-side error
+               ├─ Timeout / connection reset after sending → May have been processed: handle as GATEWAY_TIMEOUT
+               └─ Connection failed before sending         → Not processed: retry after 5s, max 3 attempts
 ```
 
 ---
@@ -475,6 +522,7 @@ Call API
 | `WALLET_REQUIRED` | ❌ No | — |
 | `INVALID_ENERGY_AMOUNT` | ❌ No | — |
 | `BAD_REQUEST` | ❌ No | — |
+| `400` / `415` ProblemDetails | ❌ No (fix the body / `Content-Type`) | — |
 | `INVALID_CURSOR` | ❌ No (restart from the first page) | — |
 | `MISSING_AUTH` | ❌ No | — |
 | `INVALID_API_KEY` | ❌ No | — |
@@ -490,6 +538,15 @@ Call API
 | `TOO_MANY_REQUESTS` | ✅ Yes | 60s |
 | `IP_BLOCKED` | ❌ No (contact support) | — |
 | `INTERNAL_ERROR` | ✅ Yes | 10s, max 3 attempts |
+| `SERVICE_UNAVAILABLE` (502/503) | ✅ Yes (Single/Double: check the wallet's Energy first) | `Retry-After` (5s), max 3 attempts |
+| `GATEWAY_TIMEOUT` (504) | ⚠️ Only if the wallet's Energy was not delegated | Check Tronscan first |
+| Non-JSON `520` / `524` | ⚠️ Only if the wallet's Energy was not delegated | Check Tronscan first |
+| Non-JSON `521` / `522` / `523` / `525` / `526` / `530` | ✅ Yes | 5s, max 3 attempts |
+| Non-JSON `403` | ❌ No (contact support with `cf-ray`) | — |
+| `404` / `405` empty body, `413`, other non-JSON `4xx` | ❌ No (fix the request) | — |
+| `502` / `503` / `504` as an HTML page | Same as `SERVICE_UNAVAILABLE` / `GATEWAY_TIMEOUT` | — |
+| Client timeout / connection reset after sending | ⚠️ Only if the wallet's Energy was not delegated | Check Tronscan first |
+| Connection failed before sending | ✅ Yes | 5s, max 3 attempts |
 
 ---
 
@@ -500,9 +557,12 @@ Call API
 | Successful request (200) | ✅ `data.commandsCharged` commands deducted (Single 1, Double 2, Custom `energyAmount / 65,000` rounded up to 0.01, e.g. 3.08) |
 | `EXTERNAL_ERROR` | ❌ Not deducted |
 | `INTERNAL_ERROR` | ❌ Not deducted |
-| `CONTRACT_*` | ❌ Not deducted |
+| `CONTRACT_*` / `INSUFFICIENT_COMMANDS` (422) | ❌ Not deducted |
 | `TOO_MANY_REQUESTS` / `IP_BLOCKED` | ❌ Not deducted |
 | `WALLET_HAS_ACTIVE_CUSTOM` (409) | ❌ Not deducted |
-| `401` / `400` (incl. `INVALID_ENERGY_AMOUNT`) | ❌ Not deducted |
+| `401` / `400` / `415` (incl. `INVALID_ENERGY_AMOUNT` and ProblemDetails errors) | ❌ Not deducted |
+| `SERVICE_UNAVAILABLE` (502/503) | ❌ Usually not — but if the API stopped while processing, it may have been: check the wallet's Energy |
+| ⚠️ `GATEWAY_TIMEOUT` (504), non-JSON `520`/`524`, client timeout | ⚠️ **May have been deducted** — check the wallet's Energy before retrying |
+| Non-JSON `521`/`522`/`523`/`525`/`526`/`530`, `403` and other `4xx` | ❌ Not deducted (the request did not reach the API) |
 | `POST /reclaim` (any result) | ❌ Not deducted — and commands already charged for the reclaimed delegations are not refunded |
 | `GET /balance` (any result) | ❌ Not deducted |
