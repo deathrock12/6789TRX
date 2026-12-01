@@ -33,7 +33,7 @@
 | `422` | Unprocessable Entity | Request is valid but cannot be executed (not enough transfers left for this request, contract expired...) |
 | `429` | Too Many Requests | More than 15 requests/second from your IP, or IP blocked |
 | `500` | Internal Server Error | Internal system error, or the TRON delegate backend failed |
-| `502` / `503` | Service Unavailable | The service is temporarily unavailable (maintenance or failover) |
+| `502` / `503` | Service Unavailable | The service is temporarily unavailable (maintenance or failover). `503` `INSUFFICIENT_ENERGY`: Energy is not available at the moment |
 | `504` | Gateway Timeout | The service did not answer in time; the request may or may not have been processed |
 | `520` – `530` | Network errors (non-JSON) | Returned by the network edge (Cloudflare) in front of the API as an HTML page — see [Non-JSON responses](#non-json-responses-520--530) |
 
@@ -373,9 +373,31 @@
 
 ---
 
+### 🔴 503 — Insufficient Energy
+
+---
+
+#### `INSUFFICIENT_ENERGY`
+```json
+{
+  "success": false,
+  "data": null,
+  "errorCode": "INSUFFICIENT_ENERGY",
+  "message": "Not enough energy available to delegate at the moment. Please retry later."
+}
+```
+**HTTP status:** `503`  
+**Endpoints:** `POST /api/v1/resources/single`, `/double`, `/custom-energy`.  
+**Cause:** Energy is not available at the moment. Unlike `SERVICE_UNAVAILABLE`, this error comes from the API itself.  
+**Resolution:**
+- Nothing was delegated and **no transfer is deducted** — retry later
+- If the error persists, contact support
+
+---
+
 ### 🔴 502 / 503 / 504 — Service Unavailable / Gateway Timeout
 
-These errors come from the gateway in front of the API, not from the API itself. They use the same JSON structure but have no `data.requestId` — include the `traceId` when contacting support.
+These errors come from the gateway in front of the API, not from the API itself (except `INSUFFICIENT_ENERGY` above). They use the same JSON structure but have no `data.requestId` — include the `traceId` when contacting support.
 
 ---
 
@@ -493,6 +515,8 @@ Call API
   │            ├─ EXTERNAL_ERROR        → Retry after 5s (max 3 attempts)
   │            └─ INTERNAL_ERROR        → Retry after 10s (max 3 attempts)
   │
+  ├─ 503 INSUFFICIENT_ENERGY ──→ Energy not available: retry later, nothing delegated
+  │
   ├─ 502/503/504 ──→ Gateway error (JSON)
   │            ├─ SERVICE_UNAVAILABLE → Retry after Retry-After (5s), max 3 attempts
   │            │                        (Single/Double: check the wallet's Energy first)
@@ -538,6 +562,7 @@ Call API
 | `TOO_MANY_REQUESTS` | ✅ Yes | 60s |
 | `IP_BLOCKED` | ❌ No (contact support) | — |
 | `INTERNAL_ERROR` | ✅ Yes | 10s, max 3 attempts |
+| `INSUFFICIENT_ENERGY` (503) | ✅ Yes | Later |
 | `SERVICE_UNAVAILABLE` (502/503) | ✅ Yes (Single/Double: check the wallet's Energy first) | `Retry-After` (5s), max 3 attempts |
 | `GATEWAY_TIMEOUT` (504) | ⚠️ Only if the wallet's Energy was not delegated | Check Tronscan first |
 | Non-JSON `520` / `524` | ⚠️ Only if the wallet's Energy was not delegated | Check Tronscan first |
@@ -556,6 +581,7 @@ Call API
 |----------|-------------------|
 | Successful request (200) | ✅ `data.commandsCharged` transfers deducted (Single 1, Double 2, Custom `energyAmount / 65,000` rounded up to 0.01, e.g. 3.08) |
 | `EXTERNAL_ERROR` | ❌ Not deducted |
+| `INSUFFICIENT_ENERGY` (503) | ❌ Not deducted |
 | `INTERNAL_ERROR` | ❌ Not deducted |
 | `CONTRACT_*` / `INSUFFICIENT_COMMANDS` (422) | ❌ Not deducted |
 | `TOO_MANY_REQUESTS` / `IP_BLOCKED` | ❌ Not deducted |

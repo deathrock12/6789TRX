@@ -6,6 +6,10 @@ All notable changes to the 6789TRX API and its documentation. The full API refer
 
 ---
 
+## 1.6.5 — December 2026
+
+- ⚠️ New error **503 `INSUFFICIENT_ENERGY`** on [Single](./README.md#41-single-delegate)/[Double](./README.md#42-double-delegate)/[Custom](./README.md#43-custom-energy): Energy is not available at the moment. Previously this case returned 500 `EXTERNAL_ERROR`. Nothing is delegated and no transfer is deducted — retry later. If your code retries only on `EXTERNAL_ERROR` or treats every `503` as `SERVICE_UNAVAILABLE`, check `errorCode` first. See [API_Status_Codes.md](./API_Status_Codes.md#insufficient_energy).
+
 ## 1.6.4 — November 2026
 
 - The billing unit is now called a **transfer** instead of a **command** throughout the documentation (1 transfer = 1 Single request = 65,000 Energy). Only the wording changed: the JSON field names (`commandsCharged`, `remainingCommands`, `purchasedCommands`, `usedCommands`, `items[].commands`), the error code `INSUFFICIENT_COMMANDS` and the API behaviour stay the same — no change is needed in your integration.

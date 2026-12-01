@@ -1,10 +1,11 @@
 # API Integration Guide — TRON Network Fee Reduction Service
 
-> **Version:** 1.6.4 
+> **Version:** 1.6.5 
 > **Base URL:** `https://enterprise-api.watchlist.win`  
-> **Last Updated:** November 2026
+> **Last Updated:** December 2026
 
-> 🆕 **What's new in 1.6.4:** The billing unit is now called a **transfer** instead of a **command** (1 transfer = 1 Single request = 65,000 Energy). Only the wording changed — JSON field names such as `commandsCharged`/`remainingCommands` and `INSUFFICIENT_COMMANDS` stay the same, no change is needed in your integration.  
+> 🆕 **What's new in 1.6.5:** ⚠️ When Energy is not available at the moment, Single/Double/Custom requests now return **503 `INSUFFICIENT_ENERGY`** (previously 500 `EXTERNAL_ERROR`). Nothing is delegated and no transfer is deducted — retry later. See [API_Status_Codes.md](./API_Status_Codes.md#insufficient_energy).  
+> **1.6.4:** The billing unit is now called a **transfer** instead of a **command** (1 transfer = 1 Single request = 65,000 Energy). Only the wording changed — JSON field names such as `commandsCharged`/`remainingCommands` and `INSUFFICIENT_COMMANDS` stay the same, no change is needed in your integration.  
 > **1.6.3:** Documented Cloudflare network errors **`520`–`530`** and **`403`** (HTML page, not JSON) — on `520`/`524` the request **may** have been processed; set your HTTP client timeout to **at least 120 seconds**. See [Non-JSON responses](./API_Status_Codes.md#non-json-responses-520--530).  
 > **1.6.2:** ⚠️ `data.data.timestamp` (Single/Double/Custom) and `data.reclaimedAt` (Reclaim) are now in **UTC** (`Z` suffix) instead of UTC+7 — every time returned by the API is now UTC.  
 > 📋 Full version history: [CHANGELOG.md](./CHANGELOG.md)
@@ -602,6 +603,7 @@ When the loop ends you have your most recent `maxItems` requests. If you need ol
 | `EXTERNAL_ERROR` | 500 | Temporary TRON backend error | Retry after 5s |
 | `RECLAIM_NOT_CONFIRMED` | 500 | Reclaim: sent but not yet confirmed on-chain | Retry after a few seconds |
 | `INTERNAL_ERROR` | 500 | System error | Retry after 10s |
+| `INSUFFICIENT_ENERGY` | 503 | Single/Double/Custom: Energy is not available at the moment. Nothing is delegated | Retry later. No transfer deducted |
 | `SERVICE_UNAVAILABLE` | 502 / 503 | The service is temporarily unavailable (maintenance or failover); usually the request did not reach the API | Retry after `Retry-After` seconds (5s); for Single/Double, check the wallet's Energy first |
 | `GATEWAY_TIMEOUT` | 504 | The service did not answer in time; the request **may or may not** have been processed | Check the wallet's Energy on Tronscan before retrying — a repeated Single/Double request is charged again |
 | *(none — HTML page)* | 520 – 530 | Cloudflare could not get a valid answer from the API (e.g. `520` connection closed, `524` timeout). No JSON body | `520`/`524`: handle as `GATEWAY_TIMEOUT`. Others: retry after 5s. Send the `cf-ray` header to support |
