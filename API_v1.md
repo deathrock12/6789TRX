@@ -537,7 +537,7 @@ Errors that can be returned by any endpoint (authentication, rate limit, 5xx, ga
 5. Transaction succeeds at near-zero TRX fee ✅
 ```
 
-For errors, follow the [retry flow](./README.md#42-retry-flow).
+For errors, follow the [client-side error handling flowchart](./API_Status_Codes.md#client-side-error-handling-flowchart).
 
 ---
 

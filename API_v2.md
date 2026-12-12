@@ -88,18 +88,39 @@ Authentication, the response envelope, HTTP status codes, rate limits, common er
 
 ### 1.3 Quick start — Contract
 
-1. Check the transfers left in your contract: [`GET /api/v2/contract/balance`](#51-contract-balance).
-2. Request Energy: [`single`, `double`](#21-single-double) or [`custom` with `"pricingMode": "fixed"`](#221-custom-paid-by-contract).
-3. Use the Energy **within 3 minutes**. Each response returns `transfersCharged` and `remainingTransfers`.
-4. When the transfers run out (422 `INSUFFICIENT_TRANSFERS` / `CONTRACT_NOT_FOUND`), top up, or switch Custom requests to Credit wallet payment (`"pricingMode": "float"`).
+You need an API Key and an active contract.
+
+1. Check the transfers left with [`GET /api/v2/contract/balance`](#51-contract-balance).
+2. With the TRON transaction ready, request Energy. This example delegates Single Energy:
+
+   ```bash
+   curl -X POST https://enterprise-api.watchlist.win/api/v2/resources/energy/single \
+     -H "Authorization: Bearer pas_sk_your_key_here" \
+     -H "Content-Type: application/json" \
+     -d '{"walletAddress": "TRxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}'
+   ```
+
+   For Double or a specific Energy amount, see [Single and Double](#21-single-double) or [Custom paid by contract](#221-custom-paid-by-contract).
+3. On `200`, execute the transaction **within 3 minutes**. The response includes `transfersCharged` and `remainingTransfers`.
+4. If the contract has no usable transfers, see `INSUFFICIENT_TRANSFERS` / `CONTRACT_NOT_FOUND`, or use the Credit wallet path below.
 
 ### 1.4 Quick start — Credit wallet
 
-1. Check the price of the current time slot: [`GET /api/v2/resources/energy/pricing/float`](#23-float-pricing) (examples in [2.2.2](#222-custom-paid-by-credit-wallet)).
-2. Check your Credit wallet: [`GET /api/v2/credit/balance`](#52-credit-balance) — `availableToSpend` per currency.
-3. Request Energy: [`custom` with `"pricingMode": "float"`](#222-custom-paid-by-credit-wallet) and an `Idempotency-Key` header (e.g. your order ID).
-4. Use the Energy **within 3 minutes**. The response returns `charge` (amount, currency, price applied).
-5. On a timeout, retry with the **same** `Idempotency-Key` — you are never charged twice.
+Credit wallet payment must be enabled and the API Key must have a pricing package. Check both the current price and available balance before requesting Energy.
+
+1. Check the price with [`GET /api/v2/resources/energy/pricing/float`](#23-float-pricing) and your `availableToSpend` with [`GET /api/v2/credit/balance`](#52-credit-balance).
+2. With the TRON transaction ready, request Custom Energy. Use a unique `Idempotency-Key` for this order and keep it for any retry:
+
+   ```bash
+   curl -X POST https://enterprise-api.watchlist.win/api/v2/resources/energy/custom \
+     -H "Authorization: Bearer pas_sk_your_key_here" \
+     -H "Content-Type: application/json" \
+     -H "Idempotency-Key: order-123" \
+     -d '{"walletAddress": "TRxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "energyAmount": 200000, "pricingMode": "float"}'
+   ```
+
+3. On `200`, check `data.charge` for the amount and currency charged, then execute the transaction **within 3 minutes**.
+4. If the request times out or the result is uncertain, retry it with the **same** key; do not generate a new key for that retry. See [Credit wallet payment details](#222-custom-paid-by-credit-wallet).
 
 ### 1.5 Differences from v1
 
@@ -810,7 +831,7 @@ Errors:
         you get the first result (idempotentReplay: true) and are never charged twice
 ```
 
-For other errors, follow the [retry flow](./README.md#42-retry-flow).
+For other errors, follow the [client-side error handling flowchart](./API_Status_Codes.md#client-side-error-handling-flowchart).
 
 ---
 
@@ -909,30 +930,18 @@ def delegate_float(wallet_address: str, energy_amount: int, order_id: str) -> di
 ## 10. Testing
 
 Health check and Postman setup: see [Testing](./README.md#6-testing).
+The first contract and Credit wallet POST examples are in [Quick start — Contract](#13-quick-start--contract) and [Quick start — Credit wallet](#14-quick-start--credit-wallet). The commands below cover the pricing endpoint and other operations.
 
 ```bash
 # Price list for Credit wallet payment
 curl https://enterprise-api.watchlist.win/api/v2/resources/energy/pricing/float \
   -H "Authorization: Bearer pas_sk_your_key_here"
 
-# Custom, paid by Credit wallet
-curl -X POST https://enterprise-api.watchlist.win/api/v2/resources/energy/custom \
-  -H "Authorization: Bearer pas_sk_your_key_here" \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: test-order-001" \
-  -d '{"walletAddress": "TRxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "energyAmount": 200000, "pricingMode": "float"}'
-
 # Custom, paid by contract
 curl -X POST https://enterprise-api.watchlist.win/api/v2/resources/energy/custom \
   -H "Authorization: Bearer pas_sk_your_key_here" \
   -H "Content-Type: application/json" \
   -d '{"walletAddress": "TRxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "energyAmount": 200000, "pricingMode": "fixed"}'
-
-# Single, paid by contract
-curl -X POST https://enterprise-api.watchlist.win/api/v2/resources/energy/single \
-  -H "Authorization: Bearer pas_sk_your_key_here" \
-  -H "Content-Type: application/json" \
-  -d '{"walletAddress": "TRxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}'
 
 # Contract transfers left
 curl https://enterprise-api.watchlist.win/api/v2/contract/balance \
