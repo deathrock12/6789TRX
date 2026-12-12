@@ -1,11 +1,15 @@
 # API Status Codes & Error Reference
 
 > This document describes all possible error cases when calling the 6789TRX API (v1 and v2).
-> Every error response follows a unified structure with an `errorCode` for client-side handling.
+> Most errors returned by the API use a unified JSON structure with an `errorCode`.
+> Framework validation errors use `ProblemDetails`; Cloudflare and gateway errors may
+> be HTML, and some `404`/`405` responses have an empty body.
 
 ---
 
-## Error Response Structure
+## Standard API Error Response
+
+Most API-generated errors use this structure:
 
 ```json
 {
@@ -15,6 +19,11 @@
   "message": "Detailed error description"
 }
 ```
+
+Exceptions include framework validation errors in the
+[`ProblemDetails` format](#-400--bad-request), non-JSON Cloudflare or gateway
+responses, and some empty-body `404`/`405` responses. Check the HTTP status and
+`Content-Type` before parsing.
 
 ---
 
@@ -193,7 +202,8 @@
   "message": "This wallet has no delegation from your API key."
 }
 ```
-**Endpoints:** `POST /api/v1/resources/reclaim`, `POST /api/v2/resources/reclaim`.  
+**Endpoints:** `POST /api/v1/resources/reclaim`, `POST /api/v2/resources/reclaim`.
+
 **Cause:** The wallet never received Energy from your API Key (contract or Credit wallet), so you cannot reclaim it.  
 **Resolution:** Check the wallet address. Do not retry.
 
@@ -212,7 +222,8 @@
   "message": "This wallet has active delegations from another contract and cannot be reclaimed via your API key."
 }
 ```
-**Endpoint:** `POST /api/v1/resources/reclaim` only.  
+**Endpoints:** `POST /api/v1/resources/reclaim`, `POST /api/v2/resources/reclaim`.
+
 **Cause:** The wallet also has active delegations from another contract. A reclaim takes back all of our Energy on the wallet, so it is refused to protect the other contract.  
 **Resolution:** Wait until those delegations finish (at most 3 minutes), or contact support.
 
@@ -227,7 +238,8 @@
   "message": "A reclaim for this wallet is already in progress. Please retry in a few seconds."
 }
 ```
-**Endpoint:** `POST /api/v1/resources/reclaim` only.  
+**Endpoints:** `POST /api/v1/resources/reclaim`, `POST /api/v2/resources/reclaim`.
+
 **Cause:** Another reclaim of this wallet (for example our automatic reclaim) is running right now.  
 **Resolution:** Retry after 2–3 seconds. The next call usually returns `200` with `reclaimedRecords: 0` (already reclaimed).
 
@@ -474,7 +486,8 @@
   "message": "Reclaim was sent but not yet confirmed on-chain (65000 Energy still delegated). Please retry."
 }
 ```
-**Endpoint:** `POST /api/v1/resources/reclaim` only.  
+**Endpoints:** `POST /api/v1/resources/reclaim`, `POST /api/v2/resources/reclaim`.
+
 **Cause:** The reclaim was sent, but after ~10 seconds the TRON network still shows our Energy delegated to the wallet.  
 **Resolution:**
 - Retry the same call after a few seconds — it is safe to repeat
@@ -614,7 +627,7 @@ Call API
   ├─ 200 ──→ Execute the TRON transaction within 3 minutes ✅
   │
   ├─ 400/415 ──→ Fix the request, do not retry (incl. INVALID_ENERGY_AMOUNT and ProblemDetails errors)
-  │            └─ INVALID_CURSOR → Balance: restart from the first page (no cursor)
+  │            └─ INVALID_CURSOR → Balance/history: restart from the first page (no cursor)
   │
   ├─ 401 ──→ Check API Key
   │            ├─ MISSING_AUTH     → Add Authorization header
@@ -626,12 +639,18 @@ Call API
   ├─ 409 ──→ Conflict
   │            ├─ WALLET_HAS_ACTIVE_CUSTOM → Call /reclaim or wait (≤ 3 min), then retry
   │            ├─ WALLET_SHARED            → Reclaim: wait or contact support
-  │            └─ RECLAIM_IN_PROGRESS      → Reclaim: retry after 2–3s
+  │            ├─ RECLAIM_IN_PROGRESS      → Reclaim: retry after 2–3s
+  │            └─ IDEMPOTENCY_IN_PROGRESS  → v2 float: retry later with the same Idempotency-Key
   │
   ├─ 422 ──→ Cannot be processed
-  │            ├─ CONTRACT_NOT_FOUND    → Contract ended / none: buy or renew, or use custom (float)
-  │            ├─ CONTRACT_EXPIRED     → Contact admin to renew
-  │            └─ INSUFFICIENT_COMMANDS → Contact admin to top up
+  │            ├─ CONTRACT_NOT_FOUND      → Buy / renew a contract, or use v2 custom (float)
+  │            ├─ CONTRACT_EXPIRED        → Contact admin to renew
+  │            ├─ INSUFFICIENT_COMMANDS   → v1: smaller Custom amount or top up
+  │            ├─ INSUFFICIENT_TRANSFERS  → v2: smaller Custom amount, top up, or use float
+  │            ├─ INSUFFICIENT_CREDIT     → v2 float: top up or request less Energy
+  │            ├─ FLOAT_NOT_ENABLED       → v2 float: contact support or use fixed
+  │            ├─ FLOAT_KEY_NOT_CONFIGURED / PRICE_NOT_CONFIGURED → Contact support
+  │            └─ IDEMPOTENCY_KEY_REUSED  → v2 float: use a new Idempotency-Key
   │
   ├─ 429 ──→ Too many requests
   │            ├─ TOO_MANY_REQUESTS → Slow down, wait per Retry-After header

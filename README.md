@@ -150,7 +150,7 @@ Authorization: Bearer {api_key}
 
 ### 3.2 Response Format
 
-All responses return JSON in a unified structure:
+Most responses from the API return JSON in this structure:
 
 ```json
 {
@@ -160,6 +160,11 @@ All responses return JSON in a unified structure:
   "message": null | "Error description"
 }
 ```
+
+There are exceptions: framework validation errors use the
+[`ProblemDetails` format](./API_Status_Codes.md#-400--bad-request), Cloudflare or
+gateway errors may return an HTML page, and some `404`/`405` responses have an
+empty body. Check the HTTP status and `Content-Type` before parsing a response.
 
 All times returned by the API are **UTC** (`Z` suffix).
 
