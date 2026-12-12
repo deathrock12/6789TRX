@@ -1,6 +1,6 @@
 # API Status Codes & Error Reference
 
-> This document describes all possible error cases when calling the 6789TRX API.
+> This document describes all possible error cases when calling the 6789TRX API (v1 and v2).
 > Every error response follows a unified structure with an `errorCode` for client-side handling.
 
 ---
@@ -24,13 +24,13 @@
 |-----------|---------|----------------|
 | `200` | Success | Request was processed successfully |
 | `400` | Bad Request | Request is missing fields or has an invalid format (Balance: invalid `cursor`) |
-| `401` | Unauthorized | API Key is missing, invalid, or expired (including after the contract has ended because all transfers were used) |
+| `401` | Unauthorized | API Key is missing, invalid, revoked or deactivated, or turned off / suspended (`KEY_DISABLED`). The key does not expire when the contract ends |
 | `403` | Forbidden (non-JSON) | Blocked by the network edge (Cloudflare security rules) before reaching the API, returned as an HTML page — see [Non-JSON responses](#non-json-responses-520--530) |
 | `404` | Not Found | Reclaim: the wallet has no delegation from your API Key (`WALLET_NOT_FOUND`). Also returned with an **empty body** when the URL does not exist |
 | `405` | Method Not Allowed | Wrong HTTP method for the URL (e.g. `GET /api/v1/resources/single`). Empty body |
 | `415` | Unsupported Media Type | `Content-Type` is missing or is not `application/json` — [ProblemDetails format](#-400--bad-request) |
-| `409` | Conflict | Delegate: the wallet still holds Custom Energy that has not been reclaimed. Reclaim: the wallet is shared with another contract, or a reclaim is already in progress |
-| `422` | Unprocessable Entity | Request is valid but cannot be executed (not enough transfers left for this request, contract expired...) |
+| `409` | Conflict | Delegate: the wallet still holds Custom Energy that has not been reclaimed. Reclaim: the wallet is shared with another contract, or a reclaim is already in progress. v2 `custom` (`float`): a request with the same `Idempotency-Key` is still running |
+| `422` | Unprocessable Entity | Request is valid but cannot be executed (not enough transfers left for this request, contract expired, not enough Credit wallet balance, Credit wallet payment turned off...) |
 | `429` | Too Many Requests | More than 15 requests/second from your IP, or IP blocked |
 | `500` | Internal Server Error | Internal system error, or the TRON delegate backend failed |
 | `502` / `503` | Service Unavailable | The service is temporarily unavailable (maintenance or failover). `503` `INSUFFICIENT_ENERGY`: Energy is not available at the moment |
@@ -65,12 +65,12 @@
   "success": false,
   "data": null,
   "errorCode": "INVALID_ENERGY_AMOUNT",
-  "message": "EnergyAmount must be between 65000 and 1690000."
+  "message": "EnergyAmount must be between 64285 and 1690000."
 }
 ```
-**Endpoint:** `POST /api/v1/resources/custom-energy` only.  
-**Cause:** `energyAmount` is missing, ≤ 0, or outside the allowed range of **65,000 – 1,690,000** Energy per request.  
-**Resolution:** Send an `energyAmount` within the limits. No transfer is deducted.
+**Endpoints:** `POST /api/v1/resources/custom-energy`, v2 `POST /api/v2/resources/energy/custom` (both `pricingMode` values).  
+**Cause:** `energyAmount` is missing, ≤ 0, or outside the allowed range of **64,285 – 1,690,000** Energy per request (v2: also returned as `customEnergyMin` / `customEnergyMax` by `GET /api/v2/resources/energy/pricing/float`). On v2, a missing or ≤ 0 amount returns the message `"EnergyAmount must be greater than 0."`.  
+**Resolution:** Send an `energyAmount` within the limits. No transfer is deducted and nothing is charged.
 
 ---
 
@@ -83,8 +83,16 @@
   "message": "..."
 }
 ```
-**Cause:** A field value is invalid.  
-**Resolution:** Verify the format of the request body. No transfer is deducted.
+**Cause:** A value is invalid. The most common cases:
+
+| `message` | Endpoint | Cause |
+|-----------|----------|-------|
+| `Wallet address is already using another service package.` | All delegations (v1 and v2, contract and Credit wallet) | The **receiving wallet** (`walletAddress`) already belongs to another active energy rental contract. It has nothing to do with your API Key or its contract |
+| `Idempotency-Key must be 1-64 characters: letters, digits, '-', '_', ':' or '.'.` | v2 `custom` (`float`) | Invalid `Idempotency-Key` header |
+| `pricingMode must be 'fixed', 'float' or omitted.` | v2 `transfer-history` | Invalid `pricingMode` query parameter |
+| `pricingMode is required: 'fixed' or 'float'.` | v2 `POST /api/v2/resources/energy/custom` | `pricingMode` missing from the body, or not `fixed` / `float` |
+
+**Resolution:** Fix the request — for the first case, send the Energy to another wallet. No transfer is deducted and nothing is charged.
 
 > ℹ️ **Errors in the standard ProblemDetails format.** A few requests are rejected by the web framework before our code runs, so the body does **not** have `success`/`errorCode`. It uses `Content-Type: application/problem+json` and the fields `type`, `title`, `status`, `errors` and `traceId`:
 >
@@ -116,7 +124,7 @@
   "message": "Invalid cursor. Use the nextCursor value from the previous response, or omit it for the first page."
 }
 ```
-**Endpoint:** `GET /api/v1/resources/balance` only.  
+**Endpoints:** `GET /api/v1/resources/balance`, v2 `GET /api/v2/credit/balance`, `/api/v2/resources/transfer-history`.  
 **Cause:** The `cursor` query parameter is not a value returned by this endpoint (changed, truncated or built by hand).  
 **Resolution:** Send `data.history.nextCursor` exactly as received, or omit `cursor` to start again from the first page.
 
@@ -149,12 +157,26 @@
   "message": "Invalid or expired API key"
 }
 ```
-**Cause:** The API Key does not exist in the system, has been deactivated, or has expired.  
+**Cause:** The API Key does not exist in the system, or has been revoked or deactivated.  
 **Resolution:**
 - Verify the API Key is correct (copy/paste again from the original source)
 - The API Key may have been deactivated by an admin — contact support
-- The key may have exceeded its `ExpiryDays`
-- **Your contract has ended because all transfers were used** (message `"API key has expired"`): when the transfers left fall below 1 (the smallest possible request), the contract ends automatically and the key is deactivated — contact support to top up or renew
+- The key was revoked (e.g. replaced by a new key) — use the new key
+- **Not returned when your contract ends:** the key stays valid, requests paid by contract return 422 [`CONTRACT_NOT_FOUND`](#contract_not_found) and Credit wallet payment keeps working
+
+---
+
+#### `KEY_DISABLED`
+```json
+{
+  "success": false,
+  "data": null,
+  "errorCode": "KEY_DISABLED",
+  "message": "API key is disabled by its owner"
+}
+```
+**Cause:** The key owner turned the API Key off in the bot (`"API key is disabled by its owner"`), or an administrator suspended it (`"API key is suspended"`). Every v1 and v2 request is rejected.  
+**Resolution:** Turn the key back on in the bot (**Gói API → Quản lý API key**). If it was suspended by an administrator, contact support. Nothing is charged.
 
 ---
 
@@ -171,8 +193,8 @@
   "message": "This wallet has no delegation from your API key."
 }
 ```
-**Endpoint:** `POST /api/v1/resources/reclaim` only.  
-**Cause:** The wallet never received Energy from your API Key, so you cannot reclaim it.  
+**Endpoints:** `POST /api/v1/resources/reclaim`, `POST /api/v2/resources/reclaim`.  
+**Cause:** The wallet never received Energy from your API Key (contract or Credit wallet), so you cannot reclaim it.  
 **Resolution:** Check the wallet address. Do not retry.
 
 ---
@@ -217,12 +239,27 @@
   "success": false,
   "data": null,
   "errorCode": "WALLET_HAS_ACTIVE_CUSTOM",
-  "message": "This wallet still has custom energy that has not been reclaimed. Call /api/v1/resources/reclaim for this wallet or wait until it is reclaimed (about 3 minutes), then retry."
+  "message": "This wallet still has custom energy that has not been reclaimed. Reclaim this wallet (POST /api/v1/resources/reclaim or POST /api/v2/resources/reclaim) or wait until it is reclaimed (about 3 minutes), then retry."
 }
 ```
-**Endpoint:** `POST /api/v1/resources/single`, `/double`, `/custom-energy`.  
-**Cause:** The wallet still holds Custom Energy from an earlier request (from any API key) that has not been reclaimed yet. Custom Energy does not stack, so no new delegation is accepted for that wallet until it is reclaimed. No transfer is deducted.  
-**Resolution:** Use the current Energy, call `POST /api/v1/resources/reclaim` for the wallet (unused Energy is not refunded), or wait until it is reclaimed automatically (once 90% is used, or after at most 3 minutes), then retry. If one transaction needs more Energy, request the whole amount in a single Custom call (up to 1,690,000).
+**Endpoint:** `POST /api/v1/resources/single`, `/double`, `/custom-energy`; v2 `POST /api/v2/resources/energy/single`, `/double`, `/custom`.  
+**Cause:** The wallet still holds Custom Energy from an earlier request (contract or Credit wallet, from any API key) that has not been reclaimed yet. Custom Energy does not stack, so no new delegation is accepted for that wallet until it is reclaimed. No transfer is deducted and nothing is charged.  
+**Resolution:** Use the current Energy, call `POST /api/v1/resources/reclaim` (v2: `POST /api/v2/resources/reclaim`) for the wallet (unused Energy is not refunded), or wait until it is reclaimed automatically (once 90% is used, or after at most 3 minutes), then retry. If one transaction needs more Energy, request the whole amount in a single Custom call (up to 1,690,000).
+
+---
+
+#### `IDEMPOTENCY_IN_PROGRESS`
+```json
+{
+  "success": false,
+  "data": null,
+  "errorCode": "IDEMPOTENCY_IN_PROGRESS",
+  "message": "A request with this Idempotency-Key is still being processed. Retry later with the same key."
+}
+```
+**Endpoint:** `POST /api/v2/resources/energy/custom` (`pricingMode: "float"`) only.  
+**Cause:** An earlier request with the same `Idempotency-Key` has not finished yet.  
+**Resolution:** Retry after a few seconds with the **same** key. When the first request has succeeded you get its result (`idempotentReplay: true`); if it failed, your retry is processed normally. Nothing extra is charged.
 
 ---
 
@@ -241,8 +278,8 @@
   "message": "No active contract found for this API key."
 }
 ```
-**Cause:** The API Key has not been assigned to any Contract in the system (also returned by `GET /balance` when the key has no active contract).  
-**Resolution:** Contact the admin to configure a Contract for this API Key.
+**Cause:** The API Key has no active contract — it never had one (the key only pays by Credit wallet), or its contract has ended while Credit wallet payment is enabled. Returned by requests paid by contract (v1, v2 `single`/`double`/`custom` (`fixed`)) and by `GET /api/v1/resources/balance`, `GET /api/v2/contract/balance`. Reclaim returns it only when the key has no contract and Credit wallet payment is off.  
+**Resolution:** Buy or renew a contract, or use v2 `POST /api/v2/resources/energy/custom` (`pricingMode: "float"`) (Credit wallet).
 
 ---
 
@@ -252,10 +289,10 @@
   "success": false,
   "data": null,
   "errorCode": "CONTRACT_EXPIRED",
-  "message": "Your contract has expired. Please contact support."
+  "message": "Contract expired on 2026-12-31."
 }
 ```
-**Cause:** The Contract has passed its expiration date.  
+**Cause:** The Contract has passed its expiration date (the message shows the date).  
 **Resolution:** Contact the admin to renew or create a new Contract.
 
 ---
@@ -276,7 +313,96 @@
 
 **Resolution:** Request a smaller Custom amount that fits the remaining transfers (e.g. 1.5 transfers = up to 97,500 Energy), or contact the admin to top up the Contract.
 
-> ℹ️ You get `INSUFFICIENT_COMMANDS` only while some transfers are still left. Once the transfers left fall below **1**, the contract ends automatically and every call returns **401 `INVALID_API_KEY`** instead — see [`INVALID_API_KEY`](#invalid_api_key).
+> ℹ️ You get `INSUFFICIENT_COMMANDS` only while some transfers are still left. Once the transfers left fall below **0.99** (the smallest request: a 64,285 Energy Custom), the contract ends automatically and requests paid by contract return **422 [`CONTRACT_NOT_FOUND`](#contract_not_found)** instead. The key stays valid for Credit wallet.
+
+---
+
+#### `INSUFFICIENT_TRANSFERS`
+```json
+{
+  "success": false,
+  "data": null,
+  "errorCode": "INSUFFICIENT_TRANSFERS",
+  "message": "Insufficient transfers: 1.5 remaining, 2 required (Total=40, Used=38.5)."
+}
+```
+**Endpoints:** v2 `POST /api/v2/resources/energy/single`, `/double`, `/custom` (`pricingMode: "fixed"`).  
+**Cause / Resolution:** Same as [`INSUFFICIENT_COMMANDS`](#insufficient_commands) — v2 uses the word *transfer*. You can also pay this request with `custom` (`float`) (Credit wallet).
+
+---
+
+#### `FLOAT_NOT_ENABLED`
+```json
+{
+  "success": false,
+  "data": null,
+  "errorCode": "FLOAT_NOT_ENABLED",
+  "message": "Credit wallet payment is not enabled for this API key. Contact support to enable it, or call /api/v2/resources/energy/custom with pricingMode \"fixed\" to use your contract."
+}
+```
+**Endpoints:** v2 `POST /api/v2/resources/energy/custom` (`pricingMode: "float"`), `GET /api/v2/credit/balance`, `GET /api/v2/resources/energy/pricing/float`.  
+**Cause:** Credit wallet payment is turned off for this API Key (it is on for every key by default).  
+**Resolution:** Contact support to turn it on, or use `custom` (`fixed`) with your contract. Nothing is charged.
+
+---
+
+#### `FLOAT_KEY_NOT_CONFIGURED`
+```json
+{
+  "success": false,
+  "data": null,
+  "errorCode": "FLOAT_KEY_NOT_CONFIGURED",
+  "message": "This API key has no pricing package. Please contact support."
+}
+```
+**Endpoints:** v2 `POST /api/v2/resources/energy/custom` (`pricingMode: "float"`), `GET /api/v2/resources/energy/pricing/float`.  
+**Cause:** Credit wallet payment is on but no pricing package is attached to the key yet.  
+**Resolution:** Contact support. Nothing is charged.
+
+---
+
+#### `PRICE_NOT_CONFIGURED`
+```json
+{
+  "success": false,
+  "data": null,
+  "errorCode": "PRICE_NOT_CONFIGURED",
+  "message": "No price is configured for the current time slot. Please contact support."
+}
+```
+**Endpoint:** v2 `POST /api/v2/resources/energy/custom` (`pricingMode: "float"`).  
+**Cause:** Your pricing package has no price for the time slot in effect right now.  
+**Resolution:** Contact support. Nothing is charged.
+
+---
+
+#### `INSUFFICIENT_CREDIT`
+```json
+{
+  "success": false,
+  "data": null,
+  "errorCode": "INSUFFICIENT_CREDIT",
+  "message": "Insufficient balance in the Credit wallet (USDT: balance 10, required 2.32, must keep 14.5; TRX: balance 52, required 8, must keep 50). Top up any of these currencies."
+}
+```
+**Endpoint:** v2 `POST /api/v2/resources/energy/custom` (`pricingMode: "float"`).  
+**Cause:** No payment currency of your Credit wallet can pay this request and still keep the minimum balance. For each currency the message shows the balance, the amount this request costs in that currency and the minimum balance that must stay.  
+**Resolution:** Top up any of the listed currencies (see `GET /api/v2/credit/balance` → `availableToSpend`), request less Energy, or use `custom` (`fixed`) with your contract. Nothing is delegated and nothing is charged.
+
+---
+
+#### `IDEMPOTENCY_KEY_REUSED`
+```json
+{
+  "success": false,
+  "data": null,
+  "errorCode": "IDEMPOTENCY_KEY_REUSED",
+  "message": "This Idempotency-Key was already used for a different request (wallet or energy amount). Use a new key."
+}
+```
+**Endpoint:** v2 `POST /api/v2/resources/energy/custom` (`pricingMode: "float"`).  
+**Cause:** A successful earlier request used the same `Idempotency-Key` with another `walletAddress` or `energyAmount`.  
+**Resolution:** Use a new key for a new request. Nothing is charged.
 
 ---
 
@@ -387,10 +513,10 @@
 }
 ```
 **HTTP status:** `503`  
-**Endpoints:** `POST /api/v1/resources/single`, `/double`, `/custom-energy`.  
+**Endpoints:** `POST /api/v1/resources/single`, `/double`, `/custom-energy`, and all v2 `POST /api/v2/resources/energy/...`.  
 **Cause:** Energy is not available at the moment. Unlike `SERVICE_UNAVAILABLE`, this error comes from the API itself.  
 **Resolution:**
-- Nothing was delegated and **no transfer is deducted** — retry later
+- Nothing was delegated and **no transfer is deducted** — retry later. For `custom` (`float`), the held amount is returned to your Credit wallet
 - If the error persists, contact support
 
 ---
@@ -492,7 +618,8 @@ Call API
   │
   ├─ 401 ──→ Check API Key
   │            ├─ MISSING_AUTH     → Add Authorization header
-  │            └─ INVALID_API_KEY  → Contact admin (also: contract ended, all transfers used)
+  │            ├─ INVALID_API_KEY  → Check the key / contact admin
+  │            └─ KEY_DISABLED     → Turn the key back on in the bot (or contact support)
   │
   ├─ 404 ──→ Reclaim: WALLET_NOT_FOUND → Check the wallet address
   │
@@ -502,7 +629,7 @@ Call API
   │            └─ RECLAIM_IN_PROGRESS      → Reclaim: retry after 2–3s
   │
   ├─ 422 ──→ Cannot be processed
-  │            ├─ CONTRACT_NOT_FOUND    → Contact admin
+  │            ├─ CONTRACT_NOT_FOUND    → Contract ended / none: buy or renew, or use custom (float)
   │            ├─ CONTRACT_EXPIRED     → Contact admin to renew
   │            └─ INSUFFICIENT_COMMANDS → Contact admin to top up
   │
@@ -552,7 +679,12 @@ Call API
 | `INVALID_API_KEY` | ❌ No | — |
 | `CONTRACT_NOT_FOUND` | ❌ No | — |
 | `CONTRACT_EXPIRED` | ❌ No | — |
-| `INSUFFICIENT_COMMANDS` | ❌ No | — |
+| `INSUFFICIENT_COMMANDS` / `INSUFFICIENT_TRANSFERS` | ❌ No | — |
+| `KEY_DISABLED` | ❌ No (turn the key back on) | — |
+| `FLOAT_NOT_ENABLED` / `FLOAT_KEY_NOT_CONFIGURED` / `PRICE_NOT_CONFIGURED` | ❌ No | — |
+| `INSUFFICIENT_CREDIT` | ❌ No (top up first) | — |
+| `IDEMPOTENCY_KEY_REUSED` | ❌ No (use a new key) | — |
+| `IDEMPOTENCY_IN_PROGRESS` | ✅ Yes, with the same `Idempotency-Key` | A few seconds |
 | `WALLET_NOT_FOUND` | ❌ No | — |
 | `WALLET_SHARED` | ❌ No (wait or contact support) | — |
 | `RECLAIM_IN_PROGRESS` | ✅ Yes | 2–3s |
@@ -571,6 +703,7 @@ Call API
 | `404` / `405` empty body, `413`, other non-JSON `4xx` | ❌ No (fix the request) | — |
 | `502` / `503` / `504` as an HTML page | Same as `SERVICE_UNAVAILABLE` / `GATEWAY_TIMEOUT` | — |
 | Client timeout / connection reset after sending | ⚠️ Only if the wallet's Energy was not delegated | Check Tronscan first |
+| v2 `custom` (`float`) sent **with** an `Idempotency-Key`: `504`, `520`, `524`, client timeout | ✅ Yes, with the **same** key — you get the first result and are never charged twice | 5s |
 | Connection failed before sending | ✅ Yes | 5s, max 3 attempts |
 
 ---
@@ -592,3 +725,14 @@ Call API
 | Non-JSON `521`/`522`/`523`/`525`/`526`/`530`, `403` and other `4xx` | ❌ Not deducted (the request did not reach the API) |
 | `POST /reclaim` (any result) | ❌ Not deducted — and transfers already charged for the reclaimed delegations are not refunded |
 | `GET /balance` (any result) | ❌ Not deducted |
+
+**Credit wallet (v2 `custom` (`float`))** — the amount is held from your Credit wallet before the delegation:
+
+| Scenario | Credit wallet charged? |
+|----------|----------------------|
+| Successful request (200) | ✅ `data.charge.amount` in `data.charge.currency` |
+| Replay with the same `Idempotency-Key` (200, `idempotentReplay: true`) | ❌ Not charged again |
+| `INSUFFICIENT_ENERGY` (503), `EXTERNAL_ERROR`, `INTERNAL_ERROR` | ❌ The held amount is returned (immediately, at the latest within about 5 minutes) |
+| `INSUFFICIENT_CREDIT` and other `422`, `409`, `400`, `401` | ❌ Nothing held |
+| ⚠️ `GATEWAY_TIMEOUT` (504), non-JSON `520`/`524`, client timeout | ⚠️ May have been charged — retry with the same `Idempotency-Key`, or check `GET /api/v2/resources/transfer-history` |
+| Reclaim, `energy/pricing/float`, `contract/balance`, `credit/balance`, `transfer-history` | ❌ Not charged; Energy already paid is not refunded |
