@@ -11,7 +11,7 @@
 
 | Document | Content |
 |----------|---------|
-| **README.md** (this page) | Introduction, payment methods, authentication, common conventions, common errors, rate limit, support |
+| **README.md** (this page) | Introduction, payment methods, authentication, common conventions, error-handling overview, rate limit, support |
 | [**API_v1.md**](./API_v1.md) | API v1 — contract payment only: Single, Double, Custom, Reclaim, Balance, code samples. ⚠️ **Deprecated** — will be retired in the future |
 | [**API_v2.md**](./API_v2.md) | API v2 — contract **and** Credit wallet payment: delegations, pricing, credit & contract balance, transfer history, code samples |
 | [**API_Status_Codes.md**](./API_Status_Codes.md) | Every HTTP status and `errorCode`, with examples and what to do |
@@ -108,6 +108,16 @@ v1 and v2 can be used side by side with the same API Key. Moving from v1 to v2: 
 
 > ⚠️ **API v1 is deprecated.** It keeps working for now, but it will be **retired in the future** and will then stop responding. It receives no new features — new features (such as Credit wallet payment) are added to v2 only. We will announce the retirement date in the [CHANGELOG](./CHANGELOG.md) and on our support channel in advance. Please build new integrations on [API v2](./API_v2.md) and move existing v1 integrations to v2.
 
+### 1.6 Quick start
+
+For a new integration, use API v2:
+
+1. Store your API Key on your server; see [Authentication](#2-authentication).
+2. Check that the API is reachable with the [health check](#61-health-check).
+3. Choose a payment path: [Contract](./API_v2.md#13-quick-start--contract) or [Credit wallet](./API_v2.md#14-quick-start--credit-wallet). Each has a copyable request and its prerequisites.
+4. Prepare the TRON transaction before requesting Energy, then execute it within **3 minutes** of a successful response.
+5. If a request fails or times out, use the [error and retry reference](./API_Status_Codes.md) before retrying.
+
 ---
 
 ## 2. Authentication
@@ -150,7 +160,7 @@ Authorization: Bearer {api_key}
 
 ### 3.2 Response Format
 
-All responses return JSON in a unified structure:
+Most responses from the API return JSON in this structure:
 
 ```json
 {
@@ -160,6 +170,11 @@ All responses return JSON in a unified structure:
   "message": null | "Error description"
 }
 ```
+
+There are exceptions: framework validation errors use the
+[`ProblemDetails` format](./API_Status_Codes.md#-400--bad-request), Cloudflare or
+gateway errors may return an HTML page, and some `404`/`405` responses have an
+empty body. Check the HTTP status and `Content-Type` before parsing a response.
 
 All times returned by the API are **UTC** (`Z` suffix).
 
@@ -187,65 +202,16 @@ All times returned by the API are **UTC** (`Z` suffix).
 
 ## 4. Error Handling
 
-### 4.1 Common error codes
+Use the HTTP status and `errorCode` (when present) to identify the failure. Endpoint-specific errors are summarized in [API_v1.md](./API_v1.md#4-error-codes) and [API_v2.md](./API_v2.md#7-error-codes); the complete error and retry reference is [API_Status_Codes.md](./API_Status_Codes.md).
 
-These can be returned by **any** endpoint of v1 and v2. Errors specific to an endpoint are listed in [API_v1.md](./API_v1.md#4-error-codes) and [API_v2.md](./API_v2.md#7-error-codes).
+For safe retries, follow these rules of thumb:
 
-**Error structure:**
-```json
-{
-  "success": false,
-  "data": null,
-  "errorCode": "INVALID_API_KEY",
-  "message": "Invalid or expired API key"
-}
-```
+- Fix request and authentication errors; do not retry them unchanged.
+- Respect `Retry-After` for `429`. `503 INSUFFICIENT_ENERGY` means nothing was delegated or charged and can be retried after a short delay.
+- A `504`, non-JSON `520`/`524`, or client timeout/connection reset after sending may mean the request was processed. Check the wallet's Energy before retrying; for `502`/`503 SERVICE_UNAVAILABLE`, follow `Retry-After` and check first for Single/Double.
+- For v2 Credit wallet requests, retry an ambiguous outcome with the **same** `Idempotency-Key`.
 
-| errorCode | HTTP | Cause | Resolution |
-|-----------|------|-------|------------|
-| `MISSING_AUTH` | 401 | No Authorization header | Add the header |
-| `INVALID_API_KEY` | 401 | Wrong, revoked or deactivated API Key. When your contract ends the key stays valid (requests paid by contract return 422 `CONTRACT_NOT_FOUND`) | Check the key, or contact support |
-| `KEY_DISABLED` | 401 | You turned the key off in the bot, or support suspended it | Turn it back on in the bot (**Gói API → Quản lý API key**), or contact support if it was suspended |
-| `TOO_MANY_REQUESTS` | 429 | More than 15 requests/second from your IP | Slow down, wait per `Retry-After` |
-| `IP_BLOCKED` | 429 | IP blocked after repeated violations | Contact support |
-| `EXTERNAL_ERROR` | 500 | Temporary TRON backend error | Retry after 5s |
-| `INTERNAL_ERROR` | 500 | System error | Retry after 10s |
-| `INSUFFICIENT_ENERGY` | 503 | Delegations (v1 and v2, including Credit wallet payment): Energy is not available at the moment. Nothing is delegated. JSON body, no `Retry-After` header | Retry after a few seconds (e.g. 5s, then 10s). No transfer deducted; for Credit wallet the held amount is returned to your Credit wallet |
-| `SERVICE_UNAVAILABLE` | 502 / 503 | The service is temporarily unavailable (maintenance or failover); usually the request did not reach the API | Retry after `Retry-After` seconds (5s); for Single/Double, check the wallet's Energy first |
-| `GATEWAY_TIMEOUT` | 504 | The service did not answer in time; the request **may or may not** have been processed | Check the wallet's Energy on Tronscan before retrying — a repeated Single/Double request is charged again |
-| *(none — HTML page)* | 520 – 530 | Cloudflare could not get a valid answer from the API (e.g. `520` connection closed, `524` timeout). No JSON body | `520`/`524`: handle as `GATEWAY_TIMEOUT`. Others: retry after 5s. Send the `cf-ray` header to support |
-| *(none — HTML page)* | 502 / 503 / 504 | The gateway error came back as an HTML page instead of JSON | Handle by status: `502`/`503` as `SERVICE_UNAVAILABLE`, `504` as `GATEWAY_TIMEOUT` |
-| *(none — HTML page)* | 403 / other 4xx | `403`: blocked by Cloudflare security rules. Other 4xx: rejected before reaching the API (request too large) | Do not retry. `403`: contact support with the `cf-ray` header and your server IP |
-| *(none — empty body)* | 404 / 405 | Wrong URL or wrong HTTP method | Do not retry, check the URL and method |
-| *(ProblemDetails)* | 400 / 415 | Invalid JSON body, field of the wrong type, or missing `Content-Type: application/json` | Do not retry, fix the request. See [ProblemDetails](./API_Status_Codes.md#-400--bad-request) |
-| *(no response)* | — | Your HTTP client timed out or the connection dropped after sending | Handle as `GATEWAY_TIMEOUT` — check the wallet's Energy first. Use a client timeout of at least 120 seconds |
-
-> 📖 Full details for each error code: [API_Status_Codes.md](./API_Status_Codes.md)
-
-### 4.2 Retry flow
-
-```
-Call API
-  ├─ 200 → Execute the transaction immediately ✅
-  ├─ 429 TOO_MANY_REQUESTS → Slow down, wait per Retry-After header
-  ├─ 429 IP_BLOCKED → Contact support
-  ├─ 500 EXTERNAL_ERROR → Retry after 5s (max 3 attempts)
-  ├─ 500 INTERNAL_ERROR → Retry after 10s (max 3 attempts)
-  ├─ 503 INSUFFICIENT_ENERGY → Nothing delegated, nothing charged: retry after 5s, then 10s (no Retry-After header)
-  ├─ 502/503 SERVICE_UNAVAILABLE → Retry after Retry-After seconds (max 3 attempts); Single/Double: check the wallet's Energy first
-  ├─ 504 GATEWAY_TIMEOUT → Check the wallet's Energy first, retry only if it was not delegated
-  ├─ 520–530 / Non-JSON response (Cloudflare HTML error page) — use the HTTP status, do not parse JSON
-  │     ├─ 520, 524 → May have been processed: treat as GATEWAY_TIMEOUT, check the wallet's Energy first
-  │     ├─ 521, 522, 523, 525, 526, 530 → Did not reach the API: retry after 5s (max 3 attempts)
-  │     ├─ 403 → Blocked by Cloudflare: do not retry, contact support with the cf-ray header
-  │     ├─ 502/503 → Treat as SERVICE_UNAVAILABLE · 504 → Treat as GATEWAY_TIMEOUT
-  │     ├─ 404/405 (empty body), other 4xx → Do not retry, check the URL, method and request
-  │     └─ other 5xx → returned immediately: retry after 5s · after a long wait: treat as GATEWAY_TIMEOUT
-  ├─ No response (client timeout / connection reset after sending) → Treat as GATEWAY_TIMEOUT, check the wallet's Energy first
-  └─ 401/400/415/422 (other) → Do not retry, review your config
-```
-
-> 💡 With v2 Credit wallet payment (`pricingMode: "float"`), send an `Idempotency-Key` and retry timeouts with the **same** key — you are never charged twice. See [API v2 Credit wallet flow](./API_v2.md#82-credit-wallet--custom-request).
+The [error and retry reference](./API_Status_Codes.md) has the full decision flow, including non-JSON responses and per-error wait times.
 
 ---
 
