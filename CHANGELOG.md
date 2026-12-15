@@ -6,6 +6,12 @@ All notable changes to the 6789TRX API and its documentation. Start with the ove
 
 ---
 
+## 1.7.1 — December 2026
+
+- New optional field **`duration`** on [`POST /api/v2/resources/energy/custom`](./API_v2.md#222-custom-paid-by-credit-wallet) with `"pricingMode": "float"`: minutes to keep the Energy before it is reclaimed, **1** to **60** (e.g. `60` = 1 hour). Omit it for the default 3 minutes. Same price; the Energy is still reclaimed earlier once 90% has been used. Not accepted with `"pricingMode": "fixed"` (400 `BAD_REQUEST`).
+
+---
+
 ## 1.7.0 — December 2026
 
 - ⚠️ **API v1 is deprecated.** It keeps working for now, but it will be retired in the future; the date will be announced here in advance. New features are added to v2 only — please move to [API v2](./API_v2.md).

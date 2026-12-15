@@ -282,10 +282,11 @@ POST /api/v2/resources/energy/custom
 | `walletAddress` | string | ✅ | TRON wallet address to receive Energy (must start with `T`) |
 | `energyAmount` | integer | ✅ | Energy to delegate, from **64,285** to **1,690,000** |
 | `pricingMode` | string | ✅ | `"fixed"` or `"float"`. Missing or any other value → 400 `BAD_REQUEST` |
+| `duration` | integer | ❌ | **Only with `"float"`.** Minutes to keep the Energy before it is reclaimed, **1** to **60** (e.g. `60` = 1 hour). Omit for the default (3 minutes). Outside the range, or sent with `"fixed"` → 400 `BAD_REQUEST`. See [Duration](#222-custom-paid-by-credit-wallet) |
 
 **Rules (both payment methods):**
 - **Limits:** `energyAmount` from **64,285** to **1,690,000** (65,000 × 26). Outside this range → 400 `INVALID_ENERGY_AMOUNT`, nothing is charged.
-- **Reclaim:** reclaimed as soon as **90%** of its Energy has been used, or at the latest **3 minutes** after delegation.
+- **Reclaim:** reclaimed as soon as **90%** of its Energy has been used, or at the latest **3 minutes** after delegation — or after `duration` minutes when you send `duration` (`float` only).
 - **One active Custom per wallet:** Custom Energy does not stack. While a wallet still holds Custom Energy that has not been reclaimed (from `custom` with either `pricingMode`, any API key), **any** new delegation to that wallet is rejected with 409 `WALLET_HAS_ACTIVE_CUSTOM` and nothing is charged. Use up the Energy, [reclaim](#3-reclaim) the wallet (unused Energy is not refunded), or wait up to 3 minutes. Requesting the full amount in **one** call is the cheapest option.
 - **Bandwidth:** if your contract includes Bandwidth coverage, a Custom request (either `pricingMode`) receives the same Bandwidth as a Single request — enough for **1 USDT (TRC-20) transfer** (~350 Bandwidth). Further transactions, or a transaction larger than a standard USDT transfer, burn TRX for Bandwidth at your own cost.
 - **Receiving wallet:** must not belong to another energy rental contract (400 `BAD_REQUEST`).
@@ -386,6 +387,22 @@ How a row is calculated, e.g. 135,000 Energy at 35 SUN/Energy:
 - The amount is **held** before the delegation and **kept only when the delegation succeeds** (HTTP 200).
 - If the delegation fails (`INSUFFICIENT_ENERGY`, `EXTERNAL_ERROR`, `INTERNAL_ERROR`...), the held amount is **returned** to your wallet automatically — immediately, or at the latest within about 5 minutes.
 - Energy that is not used is **not refunded** (same as requests paid by contract).
+
+**Duration (optional):** send `"duration"` (minutes, **1** to **60**) to keep the Energy longer than the default 3 minutes, e.g. when your transaction is not ready yet:
+
+```json
+{
+  "walletAddress": "TRxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "energyAmount": 135000,
+  "pricingMode": "float",
+  "duration": 60
+}
+```
+
+- The **price does not change** with `duration`: you pay `energyAmount × sunPerEnergy` as above.
+- `duration` is the **latest** reclaim time: the Energy is still reclaimed earlier once **90%** of it has been used.
+- While the Energy is held, the wallet cannot receive another delegation (409 `WALLET_HAS_ACTIVE_CUSTOM`) — [reclaim](#3-reclaim) it if you finish early.
+- Not checked by `Idempotency-Key`: a retry with the same key returns the first result, whatever its `duration`.
 
 **`Idempotency-Key` header (optional, recommended):** protects you from paying twice when you retry after a timeout or a network error.
 

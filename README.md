@@ -1,6 +1,6 @@
 # API Integration Guide — TRON Network Fee Reduction Service
 
-> **Version:** 1.7.0 
+> **Version:** 1.7.1 
 > **Base URL:** `https://enterprise-api.watchlist.win`  
 > **Last Updated:** December 2026
 
