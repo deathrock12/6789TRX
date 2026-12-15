@@ -25,6 +25,8 @@ Authentication, the response envelope, HTTP status codes, rate limits, common er
 2. [Energy requests](#2-energy-requests)
    - [2.1 Single, Double](#21-single-double)
    - [2.2 Custom](#22-custom)
+     - [2.2.1 Custom, paid by contract](#221-custom-paid-by-contract)
+     - [2.2.2 Custom, paid by Credit wallet](#222-custom-paid-by-credit-wallet)
    - [2.3 Float pricing](#23-float-pricing)
 3. [Reclaim](#3-reclaim)
 4. [Transfer History](#4-transfer-history)
@@ -55,6 +57,7 @@ Authentication, the response envelope, HTTP status codes, rate limits, common er
 | GET | [`/api/v2/resources/transfer-history`](#4-transfer-history) | Both | Successful requests of both payment methods, newest first |
 | GET | [`/api/v2/contract/balance`](#51-contract-balance) | Contract | Transfers purchased, used and left in your contract |
 | GET | [`/api/v2/credit/balance`](#52-credit-balance) | Credit wallet | Balance per currency + history of requests paid by Credit wallet |
+| GET | [`/api/v2/health`](./README.md#61-health-check) | — | Health check |
 
 > ℹ️ **Transfer** = the billing unit of a contract (1 transfer = 1 Single request = 65,000 Energy). `transfersCharged` and `remainingTransfers` are **decimal numbers** (`1`, `2`, `3.08`, `33.92`) — parse them as decimal/float, **not** integer. v2 numbers have no trailing zeros (`40`, not `40.0000`).
 
@@ -153,6 +156,11 @@ Idempotency-Key: order-20261210-000123     (custom with pricingMode "float" only
 
 ### 2.1 Single, Double
 
+```
+POST /api/v2/resources/energy/single
+POST /api/v2/resources/energy/double
+```
+
 **Description:** Delegates ~65,000 (Single) or ~135,000 (Double) Energy to a wallet and deducts 1 or 2 transfers from your contract. **Paid by contract only** — requires an **active contract** with enough transfers left.
 
 **Request Body:**
@@ -215,7 +223,7 @@ Idempotency-Key: order-20261210-000123     (custom with pricingMode "float" only
 |-----------|------|---------|------------|
 | `INSUFFICIENT_TRANSFERS` | 422 | Not enough transfers left for this request | Top up, or use `custom` with `pricingMode: "float"` |
 | `CONTRACT_NOT_FOUND` | 422 | The key has no active contract (the key only pays by Credit wallet, or its contract ended) | Use `custom` with [`pricingMode: "float"`](#222-custom-paid-by-credit-wallet), or buy a contract |
-| `WALLET_HAS_ACTIVE_CUSTOM` | 409 | The wallet still holds unreclaimed Custom Energy | [Reclaim](#3-reclaim) the wallet or wait up to 3 minutes |
+| `WALLET_HAS_ACTIVE_CUSTOM` | 409 | The wallet still holds unreclaimed Custom Energy. Nothing is charged | [Reclaim](#3-reclaim) the wallet or wait up to 3 minutes, then retry |
 | `BAD_REQUEST` | 400 | The receiving wallet already belongs to another energy rental contract (`"Wallet address is already using another service package."`) | Use another receiving wallet |
 | `INSUFFICIENT_ENERGY` | 503 | Energy is not available at the moment. Nothing is delegated or charged | Retry after 5s, then 10s |
 
@@ -229,6 +237,10 @@ Idempotency-Key: order-20261210-000123     (custom with pricingMode "float" only
 ```
 
 ### 2.2 Custom
+
+```
+POST /api/v2/resources/energy/custom
+```
 
 **Description:** Delegates **exactly** `energyAmount` Energy for one transaction that needs a specific amount (heavy smart contract call, swap). You choose how to pay with `pricingMode`:
 
@@ -269,6 +281,10 @@ Idempotency-Key: order-20261210-000123     (custom with pricingMode "float" only
 
 #### 2.2.1 Custom, paid by contract
 
+```
+POST /api/v2/resources/energy/custom      body "pricingMode": "fixed"
+```
+
 `"pricingMode": "fixed"` — requires an **active contract** with enough transfers left.
 
 **Transfers charged:** `energyAmount / 65,000` rounded **up** to 2 decimals. You receive **exactly** `energyAmount`.
@@ -291,6 +307,10 @@ Idempotency-Key: order-20261210-000123     (custom with pricingMode "float" only
 **Errors specific to contract payment:** 422 `INSUFFICIENT_TRANSFERS` (smaller amount, top up, or use `"float"`), 422 `CONTRACT_NOT_FOUND` (use `"float"`, or buy a contract).
 
 #### 2.2.2 Custom, paid by Credit wallet
+
+```
+POST /api/v2/resources/energy/custom      body "pricingMode": "float"
+```
 
 `"pricingMode": "float"` — your contract is not used; the request works with or without a contract.
 
@@ -476,7 +496,7 @@ GET /api/v2/resources/energy/pricing/float
 POST /api/v2/resources/reclaim
 ```
 
-**Description:** Takes back **right now** all Energy (and Bandwidth, if your contract includes it) that your API Key delegated to a wallet — whether it was paid by contract or by wallet — and **returns only after the reclaim is confirmed**. Normally we reclaim automatically (once the Energy has been used, or at the latest after 3 minutes). Call this endpoint when you need to control the exact moment, e.g. **before delegating Energy to the same wallet from another provider**, or to free a wallet blocked by `WALLET_HAS_ACTIVE_CUSTOM`.
+**Description:** Takes back **right now** all Energy (and Bandwidth, if your contract includes it) that your API Key delegated to a wallet — whether it was paid by contract or by Credit wallet — and **returns only after the reclaim is confirmed**. Normally we reclaim automatically (once the Energy has been used, or at the latest after 3 minutes). Call this endpoint when you need to control the exact moment, e.g. **before delegating Energy to the same wallet from another provider**, or to free a wallet blocked by `WALLET_HAS_ACTIVE_CUSTOM`.
 
 **How it works:**
 1. We reclaim all Energy (and Bandwidth) we delegated to the wallet for your API Key.
@@ -574,7 +594,7 @@ GET /api/v2/resources/transfer-history?pricingMode=float&cursor={nextCursor}
         "type": "single",
         "energyAmount": null,
         "transfers": 1,
-        "txHash": "a1f09485d6dd9fa589841518aa53da87ea908eab4ce8de6bd39c4c4d169ce463"
+        "txHash": "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a0f9e8d"
       }
     ],
     "limit": 50,
@@ -680,7 +700,7 @@ GET /api/v2/credit/balance?cursor={nextCursor}
     "pricingMode": "float",
     "credit": {
       "wallets": [
-        { "currency": "USDT", "balance": 100, "minBalance": 14.5, "availableToSpend": 85.5 },
+        { "currency": "USDT", "balance": 97.68, "minBalance": 14.5, "availableToSpend": 83.18 },
         { "currency": "TRX", "balance": 9987.65, "minBalance": 50, "availableToSpend": 9937.65 }
       ],
       "trxToUsdtRate": 0.29,
@@ -977,7 +997,7 @@ A: Yes. Requests paid by contract return 422 `CONTRACT_NOT_FOUND`, but `custom` 
 **Q: How do I turn Credit wallet payment off for a key?**  
 A: Contact support. While it is off, `custom` (`float`), `credit/balance` and `energy/pricing/float` return 422 `FLOAT_NOT_ENABLED`; requests paid by contract are not affected.
 
-**Q: How do I check how many contract transfers I have left in v2?**
+**Q: How do I check how many contract transfers I have left in v2?**  
 A: Call [`GET /api/v2/contract/balance`](#51-contract-balance) at any time (purchased, used, remaining). Every successful response to a request paid by contract also returns `data.remainingTransfers`. Your request history is in [`GET /api/v2/resources/transfer-history`](#4-transfer-history).
 
 **Q: Why do I get 409 `WALLET_HAS_ACTIVE_CUSTOM`?**  
