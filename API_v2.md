@@ -286,7 +286,7 @@ POST /api/v2/resources/energy/custom
 
 **Rules (both payment methods):**
 - **Limits:** `energyAmount` from **64,285** to **1,690,000** (65,000 × 26). Outside this range → 400 `INVALID_ENERGY_AMOUNT`, nothing is charged.
-- **Reclaim:** reclaimed as soon as **90%** of its Energy has been used, or at the latest **3 minutes** after delegation — or after `duration` minutes when you send `duration` (`float` only).
+- **Reclaim:** reclaimed as soon as less than **50,000** Energy remains in the wallet, or at the latest **3 minutes** after delegation — or after `duration` minutes when you send `duration` (`float` only).
 - **One active Custom per wallet:** Custom Energy does not stack. While a wallet still holds Custom Energy that has not been reclaimed (from `custom` with either `pricingMode`, any API key), **any** new delegation to that wallet is rejected with 409 `WALLET_HAS_ACTIVE_CUSTOM` and nothing is charged. Use up the Energy, [reclaim](#3-reclaim) the wallet (unused Energy is not refunded), or wait up to 3 minutes. Requesting the full amount in **one** call is the cheapest option.
 - **Bandwidth:** if your contract includes Bandwidth coverage, a Custom request (either `pricingMode`) receives the same Bandwidth as a Single request — enough for **1 USDT (TRC-20) transfer** (~350 Bandwidth). Further transactions, or a transaction larger than a standard USDT transfer, burn TRX for Bandwidth at your own cost.
 - **Receiving wallet:** must not belong to another energy rental contract (400 `BAD_REQUEST`).
@@ -400,7 +400,7 @@ How a row is calculated, e.g. 135,000 Energy at 35 SUN/Energy:
 ```
 
 - The **price does not change** with `duration`: you pay `energyAmount × sunPerEnergy` as above.
-- `duration` is the **latest** reclaim time: the Energy is still reclaimed earlier once **90%** of it has been used.
+- `duration` is the **latest** reclaim time: the Energy is still reclaimed earlier once less than **50,000** Energy remains in the wallet.
 - While the Energy is held, the wallet cannot receive another delegation (409 `WALLET_HAS_ACTIVE_CUSTOM`) — [reclaim](#3-reclaim) it if you finish early.
 - Not checked by `Idempotency-Key`: a retry with the same key returns the first result, whatever its `duration`.
 
@@ -1027,4 +1027,4 @@ A: Contact support. While it is off, `custom` (`float`), `credit/balance` and `e
 A: Call [`GET /api/v2/contract/balance`](#51-contract-balance) at any time (purchased, used, remaining). Every successful response to a request paid by contract also returns `data.remainingTransfers`. Your request history is in [`GET /api/v2/resources/transfer-history`](#4-transfer-history).
 
 **Q: Why do I get 409 `WALLET_HAS_ACTIVE_CUSTOM`?**  
-A: The wallet still holds Custom Energy (from `custom` with either `pricingMode`, any API key) that has not been reclaimed. No new delegation to that wallet is accepted until it is reclaimed — automatically once 90% is used or after at most 3 minutes, or immediately via [`POST /api/v2/resources/reclaim`](#3-reclaim). Nothing is charged for the rejected request.
+A: The wallet still holds Custom Energy (from `custom` with either `pricingMode`, any API key) that has not been reclaimed. No new delegation to that wallet is accepted until it is reclaimed — automatically once less than 50,000 Energy remains or after at most 3 minutes (or `duration`), or immediately via [`POST /api/v2/resources/reclaim`](#3-reclaim). Nothing is charged for the rejected request.

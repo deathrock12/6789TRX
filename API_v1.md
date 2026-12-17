@@ -207,7 +207,7 @@ POST /api/v1/resources/custom-energy
 
 **Remaining transfers:** a Custom request is accepted as long as `remainingCommands` covers its charge — e.g. with 1.50 transfers left you can still request up to 97,500 Energy (1.50), while Double is rejected with 422 `INSUFFICIENT_COMMANDS`.
 
-**Reclaim:** a Custom delegation is reclaimed as soon as **90%** of its Energy has been used, or at the latest **3 minutes** after delegation.
+**Reclaim:** a Custom delegation is reclaimed as soon as less than **50,000** Energy remains in the wallet, or at the latest **3 minutes** after delegation.
 
 **One active Custom per wallet:** Custom Energy does not stack. While a wallet still holds Custom Energy that has not been reclaimed, **any** new request for that wallet — Single, Double or Custom, from any API key — is rejected with 409 `WALLET_HAS_ACTIVE_CUSTOM` and **no transfer is deducted**. To send more Energy to the same wallet, either use up the current Energy (it is then reclaimed automatically), call [`POST /api/v1/resources/reclaim`](#24-reclaim-on-demand) for the wallet (unused Energy is not refunded), or wait up to 3 minutes. Requesting the full amount you need in **one** Custom call (up to 1,690,000) is the cheapest option. Single/Double before a Custom request are not affected.
 
@@ -887,7 +887,7 @@ General questions (3-minute rule, Single vs Double, another provider, on-chain c
 A: Use Custom when one transaction needs a specific amount of Energy that Single/Double do not match — e.g. 200,000 Energy for a heavy smart contract call. You are charged `energyAmount / 65,000` transfers rounded up to 0.01 (200,000 Energy = 3.08 transfers), shown in `data.commandsCharged`. For ordinary TRC-20 transfers, Single/Double remain the simplest choice.
 
 **Q: Why do I get 409 `WALLET_HAS_ACTIVE_CUSTOM` when I call the API again for the same wallet?**  
-A: The wallet still holds Custom Energy from an earlier request that has not been reclaimed yet. Custom Energy does not stack, so no new request (Single, Double or Custom) is accepted for that wallet until it is reclaimed — automatically once 90% is used or after at most 3 minutes, or immediately via [`POST /api/v1/resources/reclaim`](#24-reclaim-on-demand). No transfer is deducted for the rejected request. If one transaction needs more Energy, request the whole amount in a single Custom call.
+A: The wallet still holds Custom Energy from an earlier request that has not been reclaimed yet. Custom Energy does not stack, so no new request (Single, Double or Custom) is accepted for that wallet until it is reclaimed — automatically once less than 50,000 Energy remains or after at most 3 minutes, or immediately via [`POST /api/v1/resources/reclaim`](#24-reclaim-on-demand). No transfer is deducted for the rejected request. If one transaction needs more Energy, request the whole amount in a single Custom call.
 
 **Q: Is a transfer deducted for `EXTERNAL_ERROR`?**  
 A: No. Only successful requests (HTTP 200) result in a transfer being deducted.

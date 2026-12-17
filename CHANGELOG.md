@@ -9,6 +9,7 @@ All notable changes to the 6789TRX API and its documentation. Start with the ove
 ## 1.7.1 — December 2026
 
 - New optional field **`duration`** on [`POST /api/v2/resources/energy/custom`](./API_v2.md#222-custom-paid-by-credit-wallet) with `"pricingMode": "float"`: minutes to keep the Energy before it is reclaimed, **1** to **60** (e.g. `60` = 1 hour). Omit it for the default 3 minutes. Same price; the Energy is still reclaimed earlier once 90% has been used. Not accepted with `"pricingMode": "fixed"` (400 `BAD_REQUEST`).
+- Custom reclaim: a Custom delegation is now reclaimed early once **less than 50,000 Energy** remains in the wallet (previously: once 90% of it had been used), so a large request keeps leftover Energy that is still usable for another transaction. You can always reclaim earlier with the reclaim endpoint.
 
 ---
 

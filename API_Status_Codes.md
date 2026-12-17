@@ -256,7 +256,7 @@ responses, and some empty-body `404`/`405` responses. Check the HTTP status and
 ```
 **Endpoint:** `POST /api/v1/resources/single`, `/double`, `/custom-energy`; v2 `POST /api/v2/resources/energy/single`, `/double`, `/custom`.  
 **Cause:** The wallet still holds Custom Energy from an earlier request (contract or Credit wallet, from any API key) that has not been reclaimed yet. Custom Energy does not stack, so no new delegation is accepted for that wallet until it is reclaimed. No transfer is deducted and nothing is charged.  
-**Resolution:** Use the current Energy, call `POST /api/v1/resources/reclaim` (v2: `POST /api/v2/resources/reclaim`) for the wallet (unused Energy is not refunded), or wait until it is reclaimed automatically (once 90% is used, or after at most 3 minutes), then retry. If one transaction needs more Energy, request the whole amount in a single Custom call (up to 1,690,000).
+**Resolution:** Use the current Energy, call `POST /api/v1/resources/reclaim` (v2: `POST /api/v2/resources/reclaim`) for the wallet (unused Energy is not refunded), or wait until it is reclaimed automatically (once less than 50,000 Energy remains, or after at most 3 minutes — or `duration` on v2 Credit wallet requests), then retry. If one transaction needs more Energy, request the whole amount in a single Custom call (up to 1,690,000).
 
 ---
 
